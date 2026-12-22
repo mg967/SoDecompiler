@@ -1,0 +1,24 @@
+# Gradle / 构建产物
+.gradle/
+build/
+*/build/
+app/build/
+build*.log
+
+# 本机配置（SDK 路径因机器而异）
+local.properties
+
+# 签名与密钥
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Python 缓存
+__pycache__/
+*.pyc

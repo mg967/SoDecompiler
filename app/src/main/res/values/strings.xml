@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">so文件查看器</string>
+    <string name="acc_desc">读取网易我的世界界面上显示的房间号、账号、服务器地址，方便直接填入结构导入器。只在网易客户端界面里读取，不收集其他内容。</string>
+    <string name="remote_acc_label">SoDecompiler 局域网被控</string>
+    <string name="remote_acc_desc">允许同一局域网内的设备通过 SoDecompiler 向本机发送点按、输入、滑动等指令。只在本机主人授权后生效。</string>
+    <string name="ime_name">SO 注入键盘</string>
+</resources>
