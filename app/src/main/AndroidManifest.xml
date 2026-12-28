@@ -27,6 +27,15 @@
         android:theme="@style/Theme.SoDecompiler">
 
         <service
+            android:name=".ai.EyesOverlay"
+            android:exported="false" />
+
+        <activity
+            android:name=".ai.EyesPickActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <service
             android:name=".remote.RemoteKeepService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

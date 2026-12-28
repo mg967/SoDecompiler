@@ -93,6 +93,7 @@ object AiToolsExt {
             "file_write_reply" -> fileWriteReply(ctx, a, lastReply)
             "file_copy" -> fileCopy(ctx, a)
             "asset_run" -> assetRun(ctx, a, shell)
+            "phone_tap", "phone_swipe", "phone_key", "phone_app" -> PhoneTools.run(name, a, ctx)
             "asset_list" -> assetList(ctx)
             "file_replace" -> fileReplace(ctx, a)
             "file_grep" -> fileGrep(ctx, a)
@@ -209,7 +210,9 @@ object AiToolsExt {
 
     private fun fileWrite(ctx: Context, a: JSONObject, lastReply: String): String {
         val f = resolve(ctx, a.optString("path"))
-        if (!insideWs(ctx, f)) return "拒绝写入：只能写到工作区 ${ws(ctx).absolutePath} 内"
+        if (!insideWs(ctx, f) && !Caps.allow(ctx, Caps.FS)) {
+            return "拒绝写入：只能写到工作区 ${ws(ctx).absolutePath} 内（要写到手机任意目录，请在设置 → AI 掌控手机里勾选「访问手机目录并生成文件并运行」）"
+        }
         val content = decodeContent(a, "content", "content_b64")
             ?: return "content_b64 解码失败（请确认是标准 base64，不带 data: 前缀）"
         var body = normalizeLiteralNewlines(content)
@@ -280,7 +283,9 @@ object AiToolsExt {
 
     private fun fileWriteReply(ctx: Context, a: JSONObject, lastReply: String): String {
         val f = resolve(ctx, a.optString("path"))
-        if (!insideWs(ctx, f)) return "拒绝写入：只能写到工作区 ${ws(ctx).absolutePath} 内"
+        if (!insideWs(ctx, f) && !Caps.allow(ctx, Caps.FS)) {
+            return "拒绝写入：只能写到工作区 ${ws(ctx).absolutePath} 内（任意目录写入需要开「AI 掌控手机」里的目录权限）"
+        }
         if (lastReply.isBlank()) {
             return "上一条回复没有正文。用法：先用 ``` 把完整代码包成代码块回复，再调用 file_write_reply。"
         }
@@ -309,7 +314,7 @@ object AiToolsExt {
         val src = resolve(ctx, fromS)
         if (!src.exists()) return "源文件不存在：${src.absolutePath}"
         val dst = resolve(ctx, toS)
-        if (!insideWs(ctx, dst)) return "拒绝写入：目标必须在工作区 ${ws(ctx).absolutePath} 内"
+        if (!insideWs(ctx, dst) && !Caps.allow(ctx, Caps.FS)) return "拒绝写入：目标必须在工作区 ${ws(ctx).absolutePath} 内"
         dst.parentFile?.mkdirs()
         val move = a.optBoolean("move", false)
         val ok = runCatching {

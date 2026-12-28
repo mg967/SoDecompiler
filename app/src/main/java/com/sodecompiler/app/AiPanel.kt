@@ -46,6 +46,8 @@ import com.sodecompiler.app.ai.AiClient
 import com.sodecompiler.app.ai.AiMessage
 import com.sodecompiler.app.ai.AiToolEnv
 import com.sodecompiler.app.ai.AiTools
+import com.sodecompiler.app.ai.Caps
+import com.sodecompiler.app.ai.GuardSection
 import com.sodecompiler.app.ai.Dsh
 import com.sodecompiler.app.ai.TermuxBridge
 import com.sodecompiler.app.ai.ToolLabels
@@ -626,6 +628,7 @@ fun AiPanel(
                 // ---- 真正的 ReAct 闭环：工具结果先被客观判定，再回灌给模型 ----
                 val engine = AgentEngine(
                     maxSteps = 20,
+                    keepAlive = Caps.keepAlive(ctx, false),
                     maxRunsPerSignature = 2,
                     maxConsecutiveFail = 3,
                     chat = { list ->
@@ -694,6 +697,7 @@ fun AiPanel(
                         "6) 每轮结束要向用户说清楚：做了什么、成没成、失败卡在哪；简洁，用中文，不要甩英文工具名。" +
                         "7) 你有两个终端：termux_run 的 lane=A 是主终端，lane=B 是第二终端（各自独立工作目录），可以同时用。" +
                         "9) 写多行代码/脚本的三条路，按顺序挑：① 能用内置脚本就用——先 asset_list 看有没有现成的，有就 asset_run 直接跑（脚本随 APK 打包，缩进是编译期写好的，一个字节都不会错，翻译 JSON 用 translate_json）；② 自己写新代码，就先把完整代码放进回复正文的 ``` 代码块里（这一段是给人看的，缩进不会被改），然后调用 file_write_reply，App 从回复里原样搬进文件；③ 实在要直接写，用 lines 数组 + 「层级|内容」：每行开头一个数字是缩进级数（0=顶格，1=一级…），例如 [\"0|def main():\",\"1|try:\",\"2|print(1)\",\"1|except Exception:\",\"2|pass\"]。绝对不要靠 content 里的空格缩进——空格在传输中会被压平；回执显示 [1空格] 就是被压平了，立刻换 ② 或 ③；" +
+                        "11) 开「AI 掌控手机」后你多了四个工具：phone_tap(x,y 像素点按)、phone_swipe(滑动)、phone_key(action=back/home/recents/text/ui，ui 可 dump 界面节点找坐标)、phone_app(pkg 或 name 打开 APP)。没在设置里勾选的项会直接被拒，不要绕过；先 phone_key action=ui 看清界面再点。" +
                         "10) 命令长度不限：整份代码可以直接 heredoc 一次写完，超过 8000 字符会自动落盘成脚本再执行，不用拆成很多条；" +
                         "8) 下载、安装、解压、编译、跑几分钟的脚本，一律用 termux_bg 丢到后台终端，它会立刻返回任务号；" +
                         "启动后马上用 termux_run 在主终端做别的事，别用 sleep 等它；进度和日志用 termux_bg_status 查，报给用户时给任务号和他的任务名。" + toolRecap,
@@ -1501,6 +1505,12 @@ fun AiPanel(
                                 )
                             }
                         }
+                        GuardSection()
+
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = Color(0xFF263238))
+                        Spacer(Modifier.height(10.dp))
+
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(
                                 checked = allowShell,

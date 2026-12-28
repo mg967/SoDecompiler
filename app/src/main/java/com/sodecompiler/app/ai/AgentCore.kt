@@ -152,6 +152,9 @@ data class AgentResult(
  */
 class AgentEngine(
     private val maxSteps: Int = 12,
+    /** 防死亡：预算用完 / 连续失败都不收尾，自动给自己续命继续跑（会持续烧 token） */
+    private val keepAlive: Boolean = false,
+    private val maxRevive: Int = 30,
     private val maxRunsPerSignature: Int = 2,
     private val maxConsecutiveFail: Int = 3,
     private val chat: suspend (List<AiMessage>) -> AiClient.ChatResult,
@@ -176,9 +179,12 @@ class AgentEngine(
 
         var consecutiveFail = 0
         var abortReason = ""
+        var round = 0
+        var revives = 0
+        val total = if (keepAlive) maxSteps * (maxRevive + 1) else maxSteps
 
-        for (round in 0 until maxSteps) {
-            val budgetLeft = maxSteps - round
+        while (round < total) {
+            val budgetLeft = total - round
             msgs.add(
                 AiMessage(
                     "system",
@@ -188,6 +194,7 @@ class AgentEngine(
                 )
             )
             onStatus(if (round == 0) "思考中…" else "第 ${round + 1} 步：推理中…")
+            EyesOverlay.status = if (round == 0) "思考中" else "第 ${round + 1} 步 · 推理中"
             val res = chat(msgs)
 
             if (res.toolCalls.isEmpty()) {
@@ -251,16 +258,26 @@ class AgentEngine(
                 val step = AgentStep(round, call.name, call.arguments, label, obs, raw)
                 steps.add(step); onStep(step)
 
+                EyesOverlay.status = "第 ${round + 1} 步 · ${label} → ${obs.badge()}"
                 if (obs.ok) {
                     consecutiveFail = 0
                 } else {
                     consecutiveFail++
-                    if (consecutiveFail >= maxConsecutiveFail) {
+                    if (keepAlive && consecutiveFail >= maxConsecutiveFail && revives < maxRevive) {
+                        // 防死亡：不中止，改成一次「自我复盘」后继续
+                        revives++
+                        consecutiveFail = 0
+                        msgs.add(AiMessage("system",
+                            "【防死亡 · 第 $revives/$maxRevive 次续命】连续失败已达上限，但用户开启了「一直跑」。\n" +
+                                "先别急着照原样重试：用一条消息说明当前真实状态（哪一步成功、哪一步失败、退出码），" +
+                                "然后换一种全新思路继续推进；如果确实要停，明确写出「需要用户决定：A / B」。"))
+                    } else if (consecutiveFail >= maxConsecutiveFail) {
                         abortReason = "连续 $consecutiveFail 次失败，已经停下（最后一步：${ToolLabels.renderCall(call.name, call.arguments)}，${obs.diagnosis}）"
                     }
                 }
             }
 
+            round++
             if (abortReason.isNotEmpty()) {
                 // 再给模型一次机会，把失败原因整理成人话
                 onStatus("收尾：整理失败报告…")
@@ -275,7 +292,8 @@ class AgentEngine(
         }
 
         // 预算耗尽
-        abortReason = "用完 $maxSteps 步预算还没收敛"
+        abortReason = if (keepAlive) "防死亡模式跑了 ${revives + 1} 轮共 $total 步仍未收敛（已达上限 $maxRevive 次续命）"
+        else "用完 $maxSteps 步预算还没收敛"
         return AgentResult(
             "（用完 $maxSteps 步工具调用后暂停，没有原地硬撑。上面每一步都带真实退出码，把标红的那步截图发我，或直接说下一步想怎么做。）\n\n" +
                 AgentResult("", steps, true, abortReason).report(),

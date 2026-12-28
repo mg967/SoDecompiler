@@ -837,6 +837,104 @@ object AiTools {
         "required": []
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_tap",
+      "description": "在手机上点一下坐标（需要用户授权「模拟点击」）。坐标是屏幕像素。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_swipe",
+      "description": "在手机上滑动（需要授权「操作手机」）。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "x1": {
+            "type": "number"
+          },
+          "y1": {
+            "type": "number"
+          },
+          "x2": {
+            "type": "number"
+          },
+          "y2": {
+            "type": "number"
+          },
+          "ms": {
+            "type": "integer",
+            "description": "时长，默认 260"
+          }
+        },
+        "required": [
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_key",
+      "description": "按键/输入：action=back/home/recents/text/ui（ui 用来 dump 当前界面节点找坐标）。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_app",
+      "description": "打开一个 APP（需要授权「允许打开 APP」）。pkg 精确或 name 模糊。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "pkg": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      }
+    }
   }
 ]""".trimIndent()
 
