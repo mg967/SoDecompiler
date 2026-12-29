@@ -35,7 +35,7 @@ object Caps {
     }
 
     fun summary(ctx: Context): String {
-        if (!on(ctx, MASTER)) return "未开启（AI 只能在工作区里读写，不能碰手机）"
+        if (!on(ctx, MASTER)) return "关着：AI 只会回答你，不会自己循环，也不会碰手机"
         val parts = ArrayList<String>()
         if (on(ctx, OPERATE)) parts.add("操作手机")
         if (on(ctx, TAP)) parts.add("模拟点击")

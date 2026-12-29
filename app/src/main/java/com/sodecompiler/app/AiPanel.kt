@@ -47,6 +47,7 @@ import com.sodecompiler.app.ai.AiMessage
 import com.sodecompiler.app.ai.AiToolEnv
 import com.sodecompiler.app.ai.AiTools
 import com.sodecompiler.app.ai.Caps
+import com.sodecompiler.app.ai.GuardDialog
 import com.sodecompiler.app.ai.GuardSection
 import com.sodecompiler.app.ai.Dsh
 import com.sodecompiler.app.ai.TermuxBridge
@@ -217,6 +218,7 @@ fun AiPanel(
 
     var showHelp by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showGuard by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -785,6 +787,9 @@ fun AiPanel(
                 contentAlignment = Alignment.Center
             ) { Text("!", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White) }
             Spacer(Modifier.width(6.dp))
+            IconButton(onClick = { showGuard = true }) {
+                Icon(Icons.Filled.Visibility, contentDescription = "AI 掌控手机 / AI 之眼", tint = Color(0xFFFFB74D))
+            }
             IconButton(onClick = { showSettings = true }) {
                 Icon(Icons.Filled.Settings, contentDescription = "设置", tint = Color(0xFF80CBC4))
             }
@@ -1103,6 +1108,10 @@ fun AiPanel(
     }
 
     // ------------------------------------------------------------- settings
+    if (showGuard) {
+        GuardDialog(onDismiss = { showGuard = false })
+    }
+
     if (showSettings) {
         var keyIn by remember { mutableStateOf(apiKey) }
         var urlIn by remember { mutableStateOf(baseUrl) }
@@ -1191,6 +1200,20 @@ fun AiPanel(
                     }
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                         Spacer(Modifier.height(4.dp))
+
+                        // 高风险能力总入口（放在最上面，不用往下翻）
+                        Button(
+                            onClick = { showGuard = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBF360C))
+                        ) {
+                            Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color.White)
+                            Spacer(Modifier.width(6.dp))
+                            Text("AI 掌控手机 / AI 之眼（高风险，会烧余额）", fontSize = 12.sp, color = Color.White)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(Caps.summary(ctx), fontSize = 9.sp, color = Color(0xFF78909C))
+                        Spacer(Modifier.height(10.dp))
 
                         // 更换 AI：预设
                         Text("换一个 AI（点一下自动填好地址与模型）", fontSize = 12.sp, color = Color(0xFF80CBC4), fontWeight = FontWeight.Bold)

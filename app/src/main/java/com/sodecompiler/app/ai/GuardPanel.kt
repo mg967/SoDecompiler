@@ -5,11 +5,13 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,25 +47,42 @@ fun GuardSection() {
         keep = Caps.keepAlive(ctx)
     }
 
-    Column(Modifier.fillMaxWidth()) {
-        Text("AI 掌控手机", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF80DEEA))
-        Text(
-            "打开后 AI 才可能操作这台手机。每一项都要单独勾选，没勾的会被工具层直接拒绝。",
-            fontSize = 10.sp, color = Color(0xFF78909C)
-        )
-        Spacer(Modifier.height(6.dp))
-
+    Column(
+        Modifier.fillMaxWidth()
+            .background(Color(0xFF3E2723), RoundedCornerShape(10.dp))
+            .border(1.dp, Color(0xFFFF7043), RoundedCornerShape(10.dp))
+            .padding(10.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = master, onCheckedChange = { v ->
-                if (v) warn = true else {
-                    Caps.set(ctx, Caps.MASTER, false)
-                    sync()
-                }
-            })
+            Text("🤖", fontSize = 20.sp)
             Spacer(Modifier.width(6.dp))
             Column {
-                Text(if (master) "已开启（AI 可以接触手机）" else "未开启（AI 只能在工作区里动）", fontSize = 11.sp, color = Color(0xFFB0BEC5))
-                Text(Caps.summary(ctx), fontSize = 9.sp, color = Color(0xFF78909C))
+                Text("AI 自主循环 · 自己动手", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFAB91))
+                Text("打开 = AI 会一直自己跑下去，并且真的能点你的手机、开 APP、写任意目录", fontSize = 10.sp, color = Color(0xFFFFCCBC))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(
+                checked = master,
+                onCheckedChange = { v ->
+                    if (v) warn = true else {
+                        Caps.set(ctx, Caps.MASTER, false)
+                        sync()
+                    }
+                },
+                colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFFFF7043))
+            )
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(
+                    if (master) "已开启：AI 会自己循环、自己操作手机"
+                    else "关着：AI 只会聊天回答，不会循环，也碰不到手机",
+                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (master) Color(0xFFFFAB91) else Color(0xFFFFCCBC)
+                )
+                Text(Caps.summary(ctx), fontSize = 9.sp, color = Color(0xFFBCAAA4))
             }
         }
 
@@ -134,6 +153,18 @@ fun GuardSection() {
                 fontSize = 9.sp, color = Color(0xFF78909C)
             )
         }
+
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = Color(0xFF4E342E))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "🚧 当前正在开发，目前功能不完整：\n" +
+                "· 手机操作依赖无障碍服务，部分 ROM（vivo/OPPO）上的点击可能被系统吞掉，只能靠控件点击兜底\n" +
+                "· 悬浮窗目前只解析 .obj / .stl，.glb/.gltf 还不支持，高面数模型会掉帧\n" +
+                "· 防死亡续跑上限 30 次，跑到上限会停下并要求你介入\n" +
+                "· 「AI 看到你操作」目前是共享状态条，还没有真正的屏幕内容回传",
+            fontSize = 9.sp, color = Color(0xFFFFB74D)
+        )
     }
 
     if (warn) {
@@ -168,6 +199,30 @@ fun GuardSection() {
             },
             containerColor = Color(0xFF1B2730)
         )
+    }
+}
+
+/** 整窗的「AI 掌控手机」对话框，聊天页顶栏和设置页都能直接打开 */
+@Composable
+fun GuardDialog(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            Modifier.fillMaxWidth().fillMaxHeight(0.86f),
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF0D1117)
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("AI 掌控手机", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A65))
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("关闭") }
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    GuardSection()
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+        }
     }
 }
 
