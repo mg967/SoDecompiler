@@ -219,6 +219,7 @@ fun AiPanel(
     var showHelp by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showGuard by remember { mutableStateOf(false) }
+    var customPromptIn by remember { mutableStateOf(prefs.getString("customPrompt", "").orEmpty()) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -689,6 +690,7 @@ fun AiPanel(
                 val result = engine.run(
                     system = "你是内置在「so文件查看器」里的执行型助手，能调用工具读取/修改当前文件，也能在 Termux 里执行命令。" +
                         "工作方式是 ReAct 闭环：思考 → 调用工具 → 读客观结果（退出码/stdout/stderr）→ 成功就继续下一步，失败就换做法。" +
+                        "0) 每次回复开头先写 3～6 句真实思考（现在看到什么、卡在哪、下一步打算怎么做），整段包在 <think> 与 </think> 之间——App 会把这段单独显示在「思考过程」卡片里，不进正文；思考要具体，别复述工具输出。" +
                         "硬规则：" +
                         "1) 工具返回的【客观结果】是唯一事实，模型自己的判断不算数；exit 非 0 就是失败，禁止说成完成；" +
                         "2) 失败后禁止原样重跑，先看 stderr 诊断，再换命令/换参数/换方案；同一条调用最多试 2 次，第 3 次会被工具层拒绝；" +
@@ -698,6 +700,9 @@ fun AiPanel(
                         "5) 改 NBT 前先 nbt_tree，改完提醒用户去对应标签点保存；" +
                         "6) 每轮结束要向用户说清楚：做了什么、成没成、失败卡在哪；简洁，用中文，不要甩英文工具名。" +
                         "7) 你有两个终端：termux_run 的 lane=A 是主终端，lane=B 是第二终端（各自独立工作目录），可以同时用。" +
+                        prefs.getString("customPrompt", "").orEmpty().trim().let { extra ->
+                            if (extra.isEmpty()) "" else "\n【用户自定义提示词，优先级最高】\n$extra\n"
+                        } +
                         "9) 写多行代码/脚本的三条路，按顺序挑：① 能用内置脚本就用——先 asset_list 看有没有现成的，有就 asset_run 直接跑（脚本随 APK 打包，缩进是编译期写好的，一个字节都不会错，翻译 JSON 用 translate_json）；② 自己写新代码，就先把完整代码放进回复正文的 ``` 代码块里（这一段是给人看的，缩进不会被改），然后调用 file_write_reply，App 从回复里原样搬进文件；③ 实在要直接写，用 lines 数组 + 「层级|内容」：每行开头一个数字是缩进级数（0=顶格，1=一级…），例如 [\"0|def main():\",\"1|try:\",\"2|print(1)\",\"1|except Exception:\",\"2|pass\"]。绝对不要靠 content 里的空格缩进——空格在传输中会被压平；回执显示 [1空格] 就是被压平了，立刻换 ② 或 ③；" +
                         "11) 开「AI 掌控手机」后你多了四个工具：phone_tap(x,y 像素点按)、phone_swipe(滑动)、phone_key(action=back/home/recents/text/ui，ui 可 dump 界面节点找坐标)、phone_app(pkg 或 name 打开 APP)。没在设置里勾选的项会直接被拒，不要绕过；先 phone_key action=ui 看清界面再点。" +
                         "10) 命令长度不限：整份代码可以直接 heredoc 一次写完，超过 8000 字符会自动落盘成脚本再执行，不用拆成很多条；" +
@@ -731,6 +736,18 @@ fun AiPanel(
                 stopping = false
             }
         }
+    }
+
+    /** 插话：立刻掐断当前生成，把输入框里的话直接发出去 */
+    fun interruptSend() {
+        if (input.isBlank()) return
+        AiClient.abort()
+        job?.cancel()
+        job = null
+        busy = false
+        status = ""
+        lines.add(AiChatLine("assistant", "（用户插话，已中断）"))
+        send()
     }
 
     fun stopThinking() {
@@ -1003,6 +1020,14 @@ fun AiPanel(
                         )
                         Spacer(Modifier.width(6.dp))
                         if (busy) {
+                            if (input.isNotBlank()) {
+                                IconButton(
+                                    onClick = { interruptSend() },
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .background(Color(0xFF2E7D32), RoundedCornerShape(21.dp))
+                                ) { Icon(Icons.Filled.Send, contentDescription = "插话", tint = Color.White) }
+                            }
                             IconButton(
                                 onClick = { stopThinking() },
                                 modifier = Modifier
@@ -1213,6 +1238,27 @@ fun AiPanel(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(Caps.summary(ctx), fontSize = 9.sp, color = Color(0xFF78909C))
+                        Spacer(Modifier.height(10.dp))
+
+                        // 自定义提示词（追加到系统提示，优先级最高）
+                        Text("提示词（追加到系统提示，最高优先级）", fontSize = 12.sp, color = Color(0xFF80CBC4), fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedTextField(
+                            value = customPromptIn,
+                            onValueChange = {
+                                customPromptIn = it
+                                prefs.edit().putString("customPrompt", it).apply()
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 140.dp),
+                            placeholder = { Text("例如：先用 <think> 写清楚你的推理；回答只用中文；改文件前先备份", fontSize = 11.sp) },
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0)),
+                            maxLines = 6
+                        )
+                        Text(
+                            "想让普通模型也显示「思考过程」：在这里写一句「每次回复先用 <think>…</think> 写思考」，" +
+                                "App 会把这段抽出来单独显示在思考卡片里。",
+                            fontSize = 9.sp, color = Color(0xFF78909C)
+                        )
                         Spacer(Modifier.height(10.dp))
 
                         // 更换 AI：预设

@@ -70,7 +70,9 @@ object AiClient {
         val toolCalls: List<AiToolCall>,
         /** finish_reason == "length"：输出被上下文上限截断 */
         val truncated: Boolean = false,
-        val finishReason: String = ""
+        val finishReason: String = "",
+        /** 思考过程：推理模型的 reasoning_content，或正文里 <think> 段被抽出来的部分 */
+        val reasoning: String = ""
     )
 
     /**
@@ -164,7 +166,11 @@ object AiClient {
         val toolBuf = LinkedHashMap<Int, JSONObject>()   // index -> {id,name,args}
 
         fun emit() {
-            runCatching { onDelta(reasonSb.toString(), contentSb.toString()) }
+            // 正文里手写的 <think>…</think> 段也并进「思考」，正文只留结论
+            val (th, ans) = splitThink(contentSb.toString())
+            val r = if (th.isBlank()) reasonSb.toString()
+            else if (reasonSb.isBlank()) th else reasonSb.toString() + "\n\n" + th
+            runCatching { onDelta(r.trim(), ans) }
         }
 
         try {
@@ -192,7 +198,7 @@ object AiClient {
                 val text = reader.use { it.readText() }
                 val r = parseCompletion(text)
                 // 整段返回时没有「思考流」，只把正文回填一次（传空思考，避免界面重复两遍）
-                runCatching { onDelta("", r.content.orEmpty()) }
+                runCatching { onDelta(r.reasoning, r.content.orEmpty()) }
                 return r
             }
 
@@ -264,7 +270,10 @@ object AiClient {
                 runCatching { onDelta("", fallback.content.orEmpty()) }
                 return fallback
             }
-            return parseStreamResult(reasonSb.toString(), contentSb.toString(), calls, finish)
+            val (th, ans) = splitThink(contentSb.toString())
+            val merged = if (th.isBlank()) reasonSb.toString()
+            else if (reasonSb.isBlank()) th else reasonSb.toString() + "\n\n" + th
+            return parseStreamResult(merged, ans, calls, finish)
         } finally {
             if (active === conn) active = null
             runCatching { conn.disconnect() }
@@ -344,6 +353,23 @@ object AiClient {
         return arr
     }
 
+    /**
+     * 把正文里的 <think>…</think>（也认 <思考>…</思考>）抽出来单独当思考过程。
+     * 普通模型没有 reasoning_content，但只要提示词让它这样写，界面就能正常显示「它在想什么」。
+     */
+    fun splitThink(content: String): Pair<String, String> {
+        if (content.isBlank()) return "" to ""
+        val sb = StringBuilder()
+        var ans = content
+        val re = Regex("<(?:think|思考)>([\\s\\S]*?)</(?:think|思考)>", RegexOption.IGNORE_CASE)
+        re.findAll(content).forEach { m ->
+            if (sb.isNotEmpty()) sb.append("\n\n")
+            sb.append(m.groupValues[1].trim())
+        }
+        if (sb.isNotEmpty()) ans = re.replace(content, "").trim()
+        return sb.toString() to ans
+    }
+
     /** 把流式累积的 思考/正文/工具调用 收成一个 ChatResult，规则与非流式一致。 */
     private fun parseStreamResult(
         reasoning: String,
@@ -360,7 +386,7 @@ object AiClient {
             text = "（输出被上下文长度截断：模型还在思考就把 token 用完了，正文没生成出来。" +
                 "把 llama-server 的 -c 调大（建议 4096 以上），或在设置里关掉工具调用再试。）"
         }
-        return ChatResult(text, calls, truncated, finish)
+        return ChatResult(text, calls, truncated, finish, reasoning.trim())
     }
 
     /** 解析 OpenAI 兼容的 chat completion 响应；兼容推理模型的 reasoning_content。 */
@@ -383,11 +409,17 @@ object AiClient {
             ?: throw AiException("响应缺少 message：${resp.take(400)}")
 
         var content = if (msg.has("content") && !msg.isNull("content")) msg.optString("content") else null
-        // DeepSeek-R1 / Qwen3 这类推理模型把思考过程放在 reasoning_content，content 可能整段为空。
-        // 不回退的话界面就是一片空白（就是「变空气」）。
-        if (content.isNullOrBlank()) {
-            content = listOf("reasoning_content", "reasoning", "reasoning_text")
-                .firstNotNullOfOrNull { k -> msg.optString(k).takeIf { it.isNotBlank() } }
+        // DeepSeek-R1 / Qwen3 这类推理模型把思考过程放在 reasoning_content。
+        var reasoning = listOf("reasoning_content", "reasoning", "reasoning_text")
+            .firstNotNullOfOrNull { k -> msg.optString(k).takeIf { it.isNotBlank() } } ?: ""
+        if (content.isNullOrBlank()) content = reasoning.takeIf { it.isNotBlank() }
+        // 正文里手写的 <think> 段也归到思考里
+        if (!content.isNullOrBlank()) {
+            val (th, ans) = splitThink(content)
+            if (th.isNotBlank()) {
+                reasoning = if (reasoning.isBlank()) th else reasoning + "\n\n" + th
+                content = ans
+            }
         }
         // 少数服务（llama.cpp 原生 /completion 风格）只给 text 字段
         if (content.isNullOrBlank()) content = c0.optString("text").takeIf { it.isNotBlank() }
@@ -422,7 +454,7 @@ object AiClient {
         } else if (truncated) {
             content = content + "\n\n（注：本条达到上下文/输出上限被截断，末尾可能不完整。）"
         }
-        return ChatResult(content, calls, truncated, finish)
+        return ChatResult(content, calls, truncated, finish, reasoning.trim())
     }
 
     private fun normalizeChatUrl(baseUrl: String): String {
