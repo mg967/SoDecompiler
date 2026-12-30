@@ -23,6 +23,9 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipInputStream
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -176,18 +179,58 @@ class EyesOverlay : Service() {
         val name = queryName(uri)
         val lower = name.lowercase()
         val res = when {
+            // ---- 打包目录 / zip：先找 Live2D，再找 obj / stl，最后按图片处理
+            lower.endsWith(".zip") -> {
+                val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                if (bytes == null) "读取失败：$name" else {
+                    val l2d = runCatching { Live2DIO.fromZip(bytes) }.getOrNull()
+                    if (l2d != null) {
+                        view?.setLive2D(l2d)
+                        "已载入 Live2D 模型 $name（纹理 ${l2d.textures.size} 张 · ${l2d.canvasW}×${l2d.canvasH}）"
+                    } else {
+                        val m = runCatching { ModelIO.fromZip(bytes) }.getOrNull()
+                        if (m != null && m.tris.isNotEmpty()) {
+                            view?.setModel(m, name)
+                            "已载入模型 $name（${m.tris.size} 个三角形，来自 zip）"
+                        } else {
+                            val entries = runCatching { ZipEntries.list(bytes) }.getOrNull() ?: emptyList()
+                            "这个 zip 里没找到 model3.json / obj / stl。里面有：" +
+                                entries.take(6).joinToString("、") + "（共 ${entries.size} 个文件）"
+                        }
+                    }
+                }
+            }
+            // ---- Live2D 配置：单独导入时纹理在同目录，读不到，只能给提示
+            lower.endsWith(".model3.json") -> {
+                val obj = runCatching {
+                    contentResolver.openInputStream(uri)?.use { JSONObject(it.bufferedReader().readText()) }
+                }.getOrNull()
+                if (obj == null) "解析失败：$name（不是合法 JSON）" else {
+                    val tex = obj.optJSONObject("FileReferences")?.optJSONArray("Textures")
+                    val n = tex?.length() ?: 0
+                    if (n == 0) "解析失败：$name（没有纹理引用）" else
+                        "这个模型要 ${n} 张纹理，单独选 .model3.json 读不到旁边的文件——把整个模型目录压成 zip 再导入"
+                }
+            }
+            lower.endsWith(".moc3") ->
+                "moc3 是 Live2D 的网格二进制，必须配 model3.json 和纹理一起看：把整个模型目录压成 zip 再导入"
+            lower.endsWith(".fbx") || lower.endsWith(".pmx") || lower.endsWith(".vrm") ||
+                lower.endsWith(".blend") || lower.endsWith(".max") || lower.endsWith(".c4d") ->
+                "暂不支持 ${name.substringAfterLast('.')}：先把模型导出成 .obj 或 .stl（或整个 Live2D 目录压成 zip）再导入"
+            // ---- 标准三角网格
             lower.endsWith(".obj") || lower.endsWith(".stl") -> {
                 val m = runCatching { ModelIO.fromUri(this, uri) }.getOrNull()
-                if (m == null || m.tris.isEmpty()) "解析失败：$name" else {
+                if (m == null || m.tris.isEmpty()) "解析失败：$name（文件不是有效 OBJ/STL，或一个三角面都没有）" else {
                     view?.setModel(m, name)
                     "已载入模型 $name（${m.tris.size} 个三角形）"
                 }
             }
+            // ---- 其余按图片
             else -> {
                 val bmp = runCatching {
                     contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) }
                 }.getOrNull()
-                if (bmp == null) "解析失败：$name" else {
+                if (bmp == null) "解析失败：$name（既不是模型也不是能解码的图片，支持 obj/stl/zip/图片）" else {
                     view?.setImage(bmp)
                     "已载入图片 $name（${bmp.width}×${bmp.height}）"
                 }
@@ -292,6 +335,203 @@ object ModelIO {
         }
         return Model3D(tris)
     }
+
+    /** zip 里翻一个 obj / stl 出来解析（模型目录常被打包传入） */
+    fun fromZip(bytes: ByteArray): Model3D? {
+        for ((n, b) in ZipEntries.read(bytes)) {
+            val l = n.lowercase()
+            val m = runCatching {
+                if (l.endsWith(".obj")) parseObj(String(b, Charsets.UTF_8))
+                else if (l.endsWith(".stl")) parseStl(b)
+                else null
+            }.getOrNull()
+            if (m != null && m.tris.isNotEmpty()) return m
+        }
+        return null
+    }
+}
+
+/** zip 只解内存，路径统一成正斜杠、小写键用于匹配 */
+object ZipEntries {
+    fun read(bytes: ByteArray): List<Pair<String, ByteArray>> {
+        val out = ArrayList<Pair<String, ByteArray>>()
+        var zis: ZipInputStream? = null
+        try {
+            zis = ZipInputStream(bytes.inputStream())
+            while (true) {
+                val e = zis.nextEntry ?: break
+                if (e.isDirectory) continue
+                val buf = ByteArrayOutputStream()
+                val tmp = ByteArray(8192)
+                while (true) {
+                    val n = zis.read(tmp)
+                    if (n <= 0) break
+                    buf.write(tmp, 0, n)
+                    if (buf.size() > 24 * 1024 * 1024) break // 单个文件最多 24MB，别把内存吃光
+                }
+                out.add(e.name.replace('\\', '/') to buf.toByteArray())
+            }
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { zis?.close() }
+        }
+        return out
+    }
+
+    fun list(bytes: ByteArray): List<String> =
+        read(bytes).map { it.first }.filter { !it.contains("__MACOSX") }.take(30)
+}
+
+/**
+ * Live2D Cubism 3/4 模型预览。
+ * 真渲染需要 Cubism SDK 的原生 moc3 解码器，APK 里不带；这里做能落地的部分：
+ * 解析 model3.json / cdi3.json，取全部纹理拼成一张预览图，并汇总模型结构信息。
+ */
+class Live2DPreview(
+    val name: String,
+    val textures: List<Bitmap>,
+    val canvasW: Int,
+    val canvasH: Int,
+    val parts: Int,
+    val paramGroups: Int,
+    val motions: Int,
+    val expressions: Int,
+    val physics: Boolean,
+    val mocVersion: Int
+) {
+    /** 把多张纹理按格子拼成一张，省得只看到第一张 */
+    fun atlas(): Bitmap {
+        val n = textures.size
+        if (n == 0) return Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        if (n == 1) return textures[0]
+        val cols = if (n <= 4) 2 else 3
+        val rows = (n + cols - 1) / cols
+        val cell = 512
+        val out = Bitmap.createBitmap(cols * cell, rows * cell, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(Color.parseColor("#FF14181C"))
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = Color.parseColor("#FF262F35")
+        for (i in 0 until cols * rows) {
+            val cx = (i % cols) * cell
+            val cy = (i / cols) * cell
+            c.drawRect(cx.toFloat() + 2, cy.toFloat() + 2, cx + cell - 2f, cy + cell - 2f, p)
+        }
+        for (i in 0 until n) {
+            val b = textures[i]
+            val cx = (i % cols) * cell
+            val cy = (i / cols) * cell
+            val s = minOf((cell - 12f) / b.width, (cell - 12f) / b.height)
+            val dw = b.width * s
+            val dh = b.height * s
+            val dx = cx + (cell - dw) / 2f
+            val dy = cy + (cell - dh) / 2f
+            c.drawBitmap(b, null, android.graphics.RectF(dx, dy, dx + dw, dy + dh), null)
+        }
+        return out
+    }
+
+    fun summary(): String =
+        "Live2D · 纹理${textures.size} · 部件$parts · 参数组$paramGroups · 动作$motions · 表情$expressions" +
+            (if (physics) " · 物理" else "") + (if (mocVersion > 0) " · moc$mocVersion" else "")
+}
+
+object Live2DIO {
+    /** 从 zip 里认 Live2D 模型：找 *.model3.json（优先 xxx.model3.json，其次任意） */
+    fun fromZip(bytes: ByteArray): Live2DPreview? {
+        val entries = ZipEntries.read(bytes)
+        if (entries.isEmpty()) return null
+        val byLower = HashMap<String, ByteArray>()
+        for ((n, b) in entries) byLower[n.lowercase()] = b
+
+        val modelKey = byLower.keys.firstOrNull { it.endsWith(".model3.json") && !it.contains("__macosx") }
+            ?: return null
+        val modelBytes = byLower[modelKey] ?: return null
+        val root = modelKey.substringBeforeLast('/', "")
+        val json = runCatching { JSONObject(String(modelBytes, Charsets.UTF_8)) }.getOrNull() ?: return null
+        val fr = json.optJSONObject("FileReferences") ?: JSONObject()
+
+        fun resolve(rel: String): String? {
+            val clean = rel.replace('\\', '/').removePrefix("./")
+            val candidates = listOf(
+                if (root.isEmpty()) clean else "$root/$clean",
+                clean.substringAfterLast('/'),
+            )
+            for (c in candidates) {
+                val k = c.lowercase()
+                if (byLower.containsKey(k)) return k
+            }
+            // 退化：按文件名尾匹配
+            val tail = clean.substringAfterLast('/').lowercase()
+            return byLower.keys.firstOrNull { it.endsWith("/$tail") || it == tail }
+        }
+
+        // 纹理
+        val texArr = fr.optJSONArray("Textures")
+        val bmps = ArrayList<Bitmap>()
+        var cw = 0
+        var ch = 0
+        if (texArr != null) {
+            for (i in 0 until texArr.length()) {
+                val rel = texArr.optString(i, "")
+                if (rel.isEmpty()) continue
+                val key = resolve(rel) ?: continue
+                val data = byLower[key] ?: continue
+                val b = runCatching { BitmapFactory.decodeByteArray(data, 0, data.size) }.getOrNull() ?: continue
+                bmps.add(b)
+                if (b.width > cw) cw = b.width
+                if (b.height > ch) ch = b.height
+            }
+        }
+        if (bmps.isEmpty()) return null // 一张纹理都没有就不是能预览的模型
+
+        // 动作
+        var motions = 0
+        val mo = json.optJSONObject("Motions")
+        if (mo != null) {
+            val it2 = mo.keys()
+            while (it2.hasNext()) {
+                val arr = mo.optJSONArray(it2.next())
+                motions += arr?.length() ?: 0
+            }
+        }
+
+        // cdi3.json：部件 / 参数组
+        var parts = 0
+        var groups = 0
+        runCatching {
+            val cdiKey = (fr.optString("DisplayInfo", "").let { if (it.isNotEmpty()) resolve(it) else null })
+                ?: byLower.keys.firstOrNull { it.endsWith(".cdi3.json") }
+            if (cdiKey != null) {
+                val cdi = JSONObject(String(byLower[cdiKey] ?: ByteArray(0), Charsets.UTF_8))
+                parts = cdi.optJSONArray("Parts")?.length() ?: 0
+                groups = cdi.optJSONArray("ParameterGroups")?.length() ?: 0
+            }
+        }
+
+        // 表情
+        var exprs = 0
+        runCatching {
+            val exp = fr.optJSONArray("Expressions")
+            if (exp != null) exprs = exp.length()
+        }
+
+        val physics = fr.optString("Physics", "").isNotEmpty()
+
+        // moc3 版本号：头部前 4 字节 "MOC3"，版本在 4..7 字节附近，取不到就算了
+        var mocVer = 0
+        runCatching {
+            val mocKey = fr.optString("Moc", "").let { if (it.isNotEmpty()) resolve(it) else null }
+                ?: byLower.keys.firstOrNull { it.endsWith(".moc3") }
+            if (mocKey != null) {
+                val mb = byLower[mocKey] ?: ByteArray(0)
+                if (mb.size > 8) mocVer = mb[4].toInt() and 0xFF
+            }
+        }
+
+        val name = modelKey.substringAfterLast('/').removeSuffix(".model3.json")
+        return Live2DPreview(name, bmps, cw, ch, parts, groups, motions, exprs, physics, mocVer)
+    }
 }
 
 /** 画布：图片按缩放平移；模型按线框 + 旋转 */
@@ -343,6 +583,14 @@ class EyesView(ctx: Context) : View(ctx) {
 
     fun setModel(m: Model3D, name: String) {
         model = m; bmp = null; label = name; resetView()
+    }
+
+    /** Live2D：用纹理拼图预览，缺 moc3 解码器时这是能看到的最真实的东西 */
+    fun setLive2D(p: Live2DPreview) {
+        model = null
+        bmp = p.atlas()
+        label = p.summary()
+        resetView()
     }
 
     fun zoomBy(f: Float) {
