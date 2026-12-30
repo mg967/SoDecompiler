@@ -23,6 +23,11 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
@@ -48,6 +53,13 @@ class EyesOverlay : Service() {
 
     private lateinit var wm: WindowManager
     private var root: FrameLayout? = null
+    private var boxView: FrameLayout? = null
+    private var web: WebView? = null
+    /** Live2D 解出来的目录（缓存根），WebView 通过 sod.local/model/… 取文件 */
+    private var l2dRoot: java.io.File? = null
+    private var webReady = false
+    private var pendingBase: String? = null
+    private var pendingInfo: String = ""
     private var view: EyesView? = null
     private var hud: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
@@ -63,6 +75,8 @@ class EyesOverlay : Service() {
 
     override fun onDestroy() {
         instance = null
+        runCatching { web?.stopLoading(); web?.destroy() }
+        web = null
         root?.let { runCatching { wm.removeView(it) } }
         root = null
         super.onDestroy()
@@ -90,9 +104,9 @@ class EyesOverlay : Service() {
 
         btn("图片") { pick("image/*") }
         btn("模型") { pick("*/*") }
-        btn("－") { v.zoomBy(0.78f) }
-        btn("＋") { v.zoomBy(1.28f) }
-        btn("复位") { v.resetView() }
+        btn("－") { zoomTo(0.78f) }
+        btn("＋") { zoomTo(1.28f) }
+        btn("复位") { resetZoom() }
         btn("关闭") { stopSelf() }
 
         hud = TextView(this).apply {
@@ -108,6 +122,7 @@ class EyesOverlay : Service() {
             addView(hud)
         }
 
+        boxView = box
         box.addView(v, FrameLayout.LayoutParams(-1, -1))
         box.addView(bar, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.TOP })
         box.addView(bottom, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.BOTTOM })
@@ -185,8 +200,14 @@ class EyesOverlay : Service() {
                 if (bytes == null) "读取失败：$name" else {
                     val l2d = runCatching { Live2DIO.fromZip(bytes) }.getOrNull()
                     if (l2d != null) {
-                        view?.setLive2D(l2d)
-                        "已载入 Live2D 模型 $name（纹理 ${l2d.textures.size} 张 · ${l2d.canvasW}×${l2d.canvasH}）"
+                        // 先解包给 WebView 真渲染（Core + WebGL 画网格）；渲染不出来再退回纹理预览
+                        val packed = runCatching { packLive2D(bytes) }.getOrNull()
+                        if (packed != null && showLive2D(packed.second, name)) {
+                            "已载入 Live2D 模型 $name，正在按网格渲染（${l2d.parts} 部件 / ${l2d.textures.size} 纹理）"
+                        } else {
+                            view?.setLive2D(l2d)
+                            "已载入 Live2D 模型 $name（设备 WebGL 不可用，只能给纹理预览）"
+                        }
                     } else {
                         val m = runCatching { ModelIO.fromZip(bytes) }.getOrNull()
                         if (m != null && m.tris.isNotEmpty()) {
@@ -221,6 +242,7 @@ class EyesOverlay : Service() {
             lower.endsWith(".obj") || lower.endsWith(".stl") -> {
                 val m = runCatching { ModelIO.fromUri(this, uri) }.getOrNull()
                 if (m == null || m.tris.isEmpty()) "解析失败：$name（文件不是有效 OBJ/STL，或一个三角面都没有）" else {
+                    hideWeb()
                     view?.setModel(m, name)
                     "已载入模型 $name（${m.tris.size} 个三角形）"
                 }
@@ -231,12 +253,160 @@ class EyesOverlay : Service() {
                     contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) }
                 }.getOrNull()
                 if (bmp == null) "解析失败：$name（既不是模型也不是能解码的图片，支持 obj/stl/zip/图片）" else {
+                    hideWeb()
                     view?.setImage(bmp)
                     "已载入图片 $name（${bmp.width}×${bmp.height}）"
                 }
             }
         }
         return res
+    }
+
+    // ---------------------------------------------------------------- Live2D 真渲染
+    /** zip 解到一个独立目录，返回 (目录, model3.json 的相对目录) */
+    private fun packLive2D(bytes: ByteArray): Pair<java.io.File, String>? {
+        val dir = java.io.File(cacheDir, "l2d/" + System.currentTimeMillis())
+        if (!dir.exists() && !dir.mkdirs()) return null
+        var modelRel: String? = null
+        var zis: ZipInputStream? = null
+        try {
+            zis = ZipInputStream(bytes.inputStream())
+            while (true) {
+                val e = zis.nextEntry ?: break
+                if (e.isDirectory) continue
+                val rel = e.name.replace('\\', '/')
+                if (rel.contains("__MACOSX") || rel.startsWith("/")) continue
+                val target = java.io.File(dir, rel)
+                if (!target.canonicalPath.startsWith(dir.canonicalPath + java.io.File.separator)) continue
+                target.parentFile?.mkdirs()
+                val out = java.io.FileOutputStream(target)
+                val buf = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val n = zis.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > 48L * 1024 * 1024) break
+                    out.write(buf, 0, n)
+                }
+                out.close()
+                if (rel.endsWith(".model3.json") && !rel.contains("__MACOSX")) modelRel = rel
+            }
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { zis?.close() }
+        }
+        val model = modelRel ?: return null
+        val modelDirRel = model.substringBeforeLast('/', "")
+        // 把 model3.json 复制成 model.json，WebView 只需认一个固定文件名
+        runCatching {
+            val src = java.io.File(dir, model)
+            val dst = java.io.File(src.parentFile, "model.json")
+            if (src.canonicalPath != dst.canonicalPath) src.copyTo(dst, overwrite = true)
+        }
+        l2dRoot?.let { old -> runCatching { old.deleteRecursively() } }
+        l2dRoot = dir
+        return dir to modelDirRel
+    }
+
+    /** 让 WebView 加载 /model/<sub>/model.json */
+    private fun showLive2D(modelDirRel: String, name: String): Boolean {
+        val w = ensureWeb() ?: return false
+        view?.visibility = View.GONE
+        w.visibility = View.VISIBLE
+        val base = if (modelDirRel.isEmpty()) "model" else "model/" + modelDirRel
+        pendingBase = base
+        pendingInfo = name
+        if (webReady) pushModel()
+        return true
+    }
+
+    private fun pushModel() {
+        val w = web ?: return
+        val base = pendingBase ?: return
+        val info = pendingInfo.replace("\"", "").replace("'", "")
+        w.evaluateJavascript("sodLoadModel('$base','$info')", null)
+    }
+
+    private fun ensureWeb(): WebView? {
+        web?.let { return it }
+        val box = boxView ?: return null
+        val w = WebView(this)
+        w.setBackgroundColor(Color.TRANSPARENT)
+        w.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        w.settings.apply {
+            javaScriptEnabled = true
+            allowFileAccess = true
+            allowContentAccess = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            cacheMode = WebSettings.LOAD_NO_CACHE
+        }
+        w.setInitialScale(100)
+        w.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(v: WebView?, req: WebResourceRequest?): WebResourceResponse? {
+                val url = req?.url ?: return null
+                if (url.host != "sod.local") return null
+                val path = url.path?.trimStart('/') ?: return null
+                return when {
+                    path == "render.html" -> asset("render.html", "text/html")
+                    path == "render.js" -> asset("render.js", "application/javascript")
+                    path == "core.js" -> asset("core.js", "application/javascript")
+                    path.startsWith("model/") -> serveModelFile(path.removePrefix("model/"))
+                    else -> null
+                }
+            }
+
+            override fun onPageFinished(v: WebView?, url: String?) {
+                webReady = true
+                if (pendingBase != null) pushModel()
+            }
+        }
+        box.addView(w, FrameLayout.LayoutParams(-1, -1))
+        w.visibility = View.GONE
+        web = w
+        webReady = false
+        w.loadUrl("https://sod.local/render.html")
+        return w
+    }
+
+    private fun asset(name: String, mime: String): WebResourceResponse? {
+        val bytes = runCatching { assets.open("live2d/$name").use { it.readBytes() } }.getOrNull() ?: return null
+        return WebResourceResponse(mime, "UTF-8", java.io.ByteArrayInputStream(bytes))
+    }
+
+    private fun serveModelFile(relEncoded: String): WebResourceResponse? {
+        val rel = runCatching { java.net.URLDecoder.decode(relEncoded, "UTF-8") }.getOrDefault(relEncoded)
+        val root = l2dRoot ?: return null
+        val f = java.io.File(root, rel)
+        if (!f.exists() || !f.isFile) return null
+        if (!f.canonicalPath.startsWith(root.canonicalPath + java.io.File.separator)) return null
+        val mime = when {
+            rel.endsWith(".json", true) -> "application/json"
+            rel.endsWith(".png", true) -> "image/png"
+            rel.endsWith(".jpg", true) || rel.endsWith(".jpeg", true) -> "image/jpeg"
+            rel.endsWith(".webp", true) -> "image/webp"
+            rel.endsWith(".moc3", true) -> "application/octet-stream"
+            else -> "application/octet-stream"
+        }
+        return WebResourceResponse(mime, null, java.io.FileInputStream(f))
+    }
+
+    private fun hideWeb() {
+        web?.visibility = View.GONE
+        view?.visibility = View.VISIBLE
+    }
+
+    private fun zoomTo(f: Float) {
+        if (web?.visibility == View.VISIBLE) {
+            web?.evaluateJavascript("sodZoom($f)", null)
+        } else view?.zoomBy(f)
+    }
+
+    private fun resetZoom() {
+        if (web?.visibility == View.VISIBLE) {
+            web?.evaluateJavascript("sodReset()", null)
+        } else view?.resetView()
     }
 
     private fun queryName(uri: Uri): String {
