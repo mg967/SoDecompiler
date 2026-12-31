@@ -13,6 +13,7 @@ object VncTools {
 
     fun run(name: String, a: JSONObject, ctx: Context): String {
         val cfg = VncRemote.cfg(ctx)
+        VncLog.add("工具 $name ${a.toString().take(180)}")
         return try {
             when (name) {
                 "vnc_status" -> status(cfg)
@@ -61,8 +62,9 @@ object VncTools {
                 else -> null
             } ?: "未知工具：$name"
         } catch (t: Throwable) {
+            VncLog.add("工具 $name 失败", t)
             VncRemote.closeQuiet()
-            "VNC 失败：${t.message ?: t.javaClass.simpleName}"
+            "VNC 失败：${t.message ?: t.javaClass.simpleName}（详情见 AI 之眼 → 详细日志）"
         }
     }
 

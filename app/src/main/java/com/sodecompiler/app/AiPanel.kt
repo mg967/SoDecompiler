@@ -47,6 +47,7 @@ import com.sodecompiler.app.ai.AiClient
 import com.sodecompiler.app.ai.AiMessage
 import com.sodecompiler.app.ai.AiToolEnv
 import com.sodecompiler.app.ai.AiTools
+import com.sodecompiler.app.ai.VncLog
 import com.sodecompiler.app.ai.VncRemote
 import com.sodecompiler.app.ai.Caps
 import com.sodecompiler.app.ai.GuardDialog
@@ -227,6 +228,8 @@ fun AiPanel(
     var vncPassIn by remember { mutableStateOf(prefs.getString("vncPass", "") ?: "") }
     var vncVision by remember { mutableStateOf(prefs.getBoolean("vncVision", false)) }
     var vncMsg by remember { mutableStateOf("") }
+    var showVncLog by remember { mutableStateOf(false) }
+    var vncLogText by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -1349,11 +1352,15 @@ fun AiPanel(
                                     scope.launch {
                                         val r = withContext(Dispatchers.IO) {
                                             runCatching {
+                                                VncLog.add("测试连接 ${vncHostIn}:${vncPortIn}")
                                                 VncRemote.closeQuiet()
                                                 VncRemote.connect(VncRemote.Cfg(vncHostIn, vncPortIn.toIntOrNull() ?: 5900, vncPassIn))
                                                 val (_, w, h) = VncRemote.shot(VncRemote.cfg(ctx), 640, 60)
                                                 "连通：${VncRemote.desktopName} ${VncRemote.width}x${VncRemote.height}（缩略图 ${w}x$h）"
-                                            }.getOrElse { t -> "连不上：${t.message}" }
+                                            }.getOrElse { t ->
+                                                VncLog.add("测试连接失败", t)
+                                                "连不上：${t.message}（点「详细日志」复制给我）"
+                                            }
                                         }
                                         vncMsg = r
                                     }
@@ -1362,12 +1369,70 @@ fun AiPanel(
                             )
                             Spacer(Modifier.width(6.dp))
                             AssistChip(
-                                onClick = { VncRemote.closeQuiet(); vncMsg = "已断开" },
+                                onClick = { VncRemote.closeQuiet(); VncLog.add("用户点了断开"); vncMsg = "已断开" },
                                 label = { Text("断开", fontSize = 11.sp) }
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            AssistChip(
+                                onClick = {
+                                    vncLogText = VncLog.dump()
+                                    showVncLog = true
+                                },
+                                label = { Text("详细日志 " + VncLog.size(), fontSize = 11.sp) }
                             )
                         }
                         if (vncMsg.isNotBlank()) {
                             Text(vncMsg, fontSize = 10.sp, color = Color(0xFF80CBC4))
+                        }
+                        if (showVncLog) {
+                            AlertDialog(
+                                onDismissRequest = { showVncLog = false },
+                                title = {
+                                    Text("VNC 详细日志", fontSize = 15.sp, color = Color(0xFFFFD54F))
+                                },
+                                text = {
+                                    Column(Modifier.heightIn(max = 420.dp)) {
+                                        Text(
+                                            "出问题先点「复制全部」，直接发给我；里面有设备型号、系统版本、协议细节和完整异常栈。",
+                                            fontSize = 10.sp, color = Color(0xFF78909C)
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                                            Text(
+                                                vncLogText,
+                                                fontSize = 9.sp,
+                                                color = Color(0xFFB0BEC5),
+                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                            )
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        runCatching {
+                                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                            cm.setPrimaryClip(android.content.ClipData.newPlainText("vnc-log", vncLogText))
+                                            android.widget.Toast.makeText(ctx, "已复制全部日志", android.widget.Toast.LENGTH_SHORT).show()
+                                        }.onFailure {
+                                            android.widget.Toast.makeText(ctx, "复制失败：${it.message}", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }) { Text("复制全部", fontSize = 12.sp) }
+                                },
+                                dismissButton = {
+                                    Row {
+                                        TextButton(onClick = {
+                                            VncLog.clear()
+                                            vncLogText = VncLog.dump()
+                                        }) { Text("清空", fontSize = 12.sp, color = Color(0xFFEF9A9A)) }
+                                        TextButton(onClick = {
+                                            vncLogText = VncLog.dump()
+                                        }) { Text("刷新", fontSize = 12.sp) }
+                                        TextButton(onClick = { showVncLog = false }) {
+                                            Text("关闭", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            )
                         }
                         Spacer(Modifier.height(10.dp))
 

@@ -21,6 +21,56 @@ import javax.crypto.spec.SecretKeySpec
  * 只依赖标准库 + android.graphics（PNG 编码用 Bitmap.compress）。
  * 全部是阻塞 IO，调用方必须在 IO 线程（Dispatchers.IO）里用。
  */
+
+/**
+ * VNC 详细日志（环形缓冲，最多 500 条）。
+ * 出问题就一键复制发出去，里面已经带设备型号、系统版本、App 版本、协议细节和完整异常栈。
+ */
+object VncLog {
+    private val buf = ArrayDeque<String>()
+    private const val MAX = 500
+    private val fmt = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+
+    @Synchronized
+    fun add(msg: String) {
+        val t = fmt.format(java.util.Date())
+        buf.addLast("$t  $msg")
+        while (buf.size > MAX) buf.removeFirst()
+    }
+
+    @Synchronized
+    fun add(tag: String, t: Throwable) {
+        val sw = java.io.StringWriter()
+        t.printStackTrace(java.io.PrintWriter(sw))
+        add("$tag 异常: " + sw.toString().trim().replace("\n", "\n    "))
+    }
+
+    @Synchronized
+    fun clear() = buf.clear()
+
+    @Synchronized
+    fun size(): Int = buf.size
+
+    @Synchronized
+    fun dump(): String {
+        val sb = StringBuilder()
+        sb.append("===== SoDecompiler VNC 诊断日志 =====\n")
+        sb.append("时间: ").append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())).append('\n')
+        sb.append("设备: ").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL)
+          .append(" / Android ").append(android.os.Build.VERSION.RELEASE)
+          .append(" (API ").append(android.os.Build.VERSION.SDK_INT).append(") / ")
+          .append(android.os.Build.SUPPORTED_ABIS.joinToString(",")).append('\n')
+        sb.append("连接: ").append(
+            if (VncRemote.isConnected()) "已连接 ${VncRemote.width}x${VncRemote.height} [${VncRemote.desktopName}]"
+            else "未连接"
+        ).append('\n')
+        sb.append("日志条数: ").append(buf.size).append('\n')
+        sb.append("------------------------------------\n")
+        for (l in buf) sb.append(l).append('\n')
+        return sb.toString()
+    }
+}
+
 object VncRemote {
 
     private val lock = Any()
@@ -90,6 +140,7 @@ object VncRemote {
         synchronized(lock) {
             if (isConnected()) return
             closeQuiet()
+            VncLog.add("连接 ${c.host}:${c.port}（密码${if (c.password.isEmpty()) "无" else "有"}）")
             val s = Socket()
             s.tcpNoDelay = true
             s.connect(InetSocketAddress(c.host, c.port), 6000)
@@ -101,6 +152,7 @@ object VncRemote {
             val ver = ByteArray(12)
             d.readFully(ver)
             val v = String(ver, Charsets.US_ASCII)
+            VncLog.add("服务端版本: " + v.trim())
             if (!v.startsWith("RFB ")) throw IllegalStateException("不是 VNC 服务（返回 $v）")
             o.write("RFB 003.008\n".toByteArray(Charsets.US_ASCII)); o.flush()
 
@@ -111,6 +163,7 @@ object VncRemote {
                 throw IllegalStateException("服务器拒绝连接：" + String(msg, Charsets.UTF_8))
             }
             val types = ByteArray(n); d.readFully(types)
+            VncLog.add("认证方式: " + types.joinToString(","))
             val hasNone = types.any { it.toInt() == 1 }
             val hasVnc = types.any { it.toInt() == 2 }
             when {
@@ -132,6 +185,7 @@ object VncRemote {
             val pf = ByteArray(16); d.readFully(pf)
             val nlen = d.readInt(); val nb = ByteArray(nlen); d.readFully(nb)
             width = w; height = h; desktopName = String(nb, Charsets.UTF_8)
+            VncLog.add("ServerInit: ${w}x$h name=[$desktopName]")
 
             // 统一像素格式：32bpp 真彩，BGRA 字节序
             val msg = ByteArray(20)
@@ -153,6 +207,7 @@ object VncRemote {
             o.flush()
 
             sock = s; din = d; out = o
+            VncLog.add("握手完成，像素格式已设为 32bpp BGRA，编码 Raw+DesktopSize")
         }
     }
 
@@ -209,6 +264,7 @@ object VncRemote {
                     }
                 }
             }
+            VncLog.add("帧: ${w}x$h, $rects 个矩形")
             var bmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
             var outW = w; var outH = h
             if (w > maxW) {
@@ -221,6 +277,7 @@ object VncRemote {
             bmp.recycle()
             val b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
             lastOutW = outW; lastOutH = outH
+            VncLog.add("截图完成: 输出 ${outW}x$outH, base64 ${b64.length / 1024} KB")
             return Triple(b64, outW, outH)
         }
     }
@@ -235,6 +292,7 @@ object VncRemote {
             putU16(m, 2, x.coerceIn(0, maxOf(1, width - 1)))
             putU16(m, 4, y.coerceIn(0, maxOf(1, height - 1)))
             o.write(m); o.flush()
+            VncLog.add("pointer mask=$mask ($x,$y)")
         }
     }
 
@@ -277,6 +335,7 @@ object VncRemote {
             m[6] = ((keysym ushr 8) and 0xFF).toByte()
             m[7] = (keysym and 0xFF).toByte()
             o.write(m); o.flush()
+            VncLog.add("key ${if (down) "down" else "up"} 0x" + Integer.toHexString(keysym))
         }
     }
 
