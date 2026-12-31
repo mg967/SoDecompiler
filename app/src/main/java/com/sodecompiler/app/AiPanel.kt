@@ -32,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +47,7 @@ import com.sodecompiler.app.ai.AiClient
 import com.sodecompiler.app.ai.AiMessage
 import com.sodecompiler.app.ai.AiToolEnv
 import com.sodecompiler.app.ai.AiTools
+import com.sodecompiler.app.ai.VncRemote
 import com.sodecompiler.app.ai.Caps
 import com.sodecompiler.app.ai.GuardDialog
 import com.sodecompiler.app.ai.GuardSection
@@ -220,6 +222,11 @@ fun AiPanel(
     var showSettings by remember { mutableStateOf(false) }
     var showGuard by remember { mutableStateOf(false) }
     var customPromptIn by remember { mutableStateOf(prefs.getString("customPrompt", "").orEmpty()) }
+    var vncHostIn by remember { mutableStateOf(prefs.getString("vncHost", "127.0.0.1") ?: "127.0.0.1") }
+    var vncPortIn by remember { mutableStateOf((prefs.getInt("vncPort", 5900)).toString()) }
+    var vncPassIn by remember { mutableStateOf(prefs.getString("vncPass", "") ?: "") }
+    var vncVision by remember { mutableStateOf(prefs.getBoolean("vncVision", false)) }
+    var vncMsg by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -642,6 +649,18 @@ fun AiPanel(
                         if (rec.isNotBlank()) {
                             list2.add(AiMessage("user", "（系统客观记录，仅供你判断，不需要回复、不要在回答里复述）【本轮终端执行记录（含退出码）】\n$rec"))
                         }
+                        // AI 之眼：上一步 vnc_shot 截到的真实画面，作为图片消息附给模型（需要视觉模型）
+                        if (VncRemote.visionEnabled(ctx)) {
+                            VncRemote.takeShot()?.let { b64 ->
+                                list2.add(
+                                    AiMessage(
+                                        "user",
+                                        "（系统附图：这是你刚用 vnc_shot 截到的真实桌面画面，用来判断下一步点哪里。不要复述、不要描述整张图，直接决定动作）",
+                                        images = listOf(b64)
+                                    )
+                                )
+                            }
+                        }
                         withContext(Dispatchers.IO) {
                             // 走流式：思考内容（reasoning_content）实时回传，界面就能显示「正在想什么」。
                             // 关掉工具调用时传 null：本地小模型不认识 tools 模板，会直接吐空内容
@@ -704,6 +723,7 @@ fun AiPanel(
                             if (extra.isEmpty()) "" else "\n【用户自定义提示词，优先级最高】\n$extra\n"
                         } +
                         "9) 写多行代码/脚本的三条路，按顺序挑：① 能用内置脚本就用——先 asset_list 看有没有现成的，有就 asset_run 直接跑（脚本随 APK 打包，缩进是编译期写好的，一个字节都不会错，翻译 JSON 用 translate_json）；② 自己写新代码，就先把完整代码放进回复正文的 ``` 代码块里（这一段是给人看的，缩进不会被改），然后调用 file_write_reply，App 从回复里原样搬进文件；③ 实在要直接写，用 lines 数组 + 「层级|内容」：每行开头一个数字是缩进级数（0=顶格，1=一级…），例如 [\"0|def main():\",\"1|try:\",\"2|print(1)\",\"1|except Exception:\",\"2|pass\"]。绝对不要靠 content 里的空格缩进——空格在传输中会被压平；回执显示 [1空格] 就是被压平了，立刻换 ② 或 ③；" +
+                        "12) 你能操作一台外部电脑（VNC 桌面，通常是「小小电脑」）：vnc_shot 截图看画面、vnc_click/vnc_double 点、vnc_type 打字、vnc_key 发组合键、vnc_drag 拖、vnc_scroll 滚。规则：每步先 vnc_shot 再动手，别盲点；点输入框之前先点它拿到焦点；坐标可以直接用你在截图里读到的（App 自动换算真实像素）；命令优先——能在 termux_run 里解决的别去点图形界面，只有 GUI 程序、网页、没有 CLI 的东西才用 vnc_*；连续 2 次没进展就停下来告诉用户卡在哪，不要瞎点。" +
                         "11) 开「AI 掌控手机」后你多了四个工具：phone_tap(x,y 像素点按)、phone_swipe(滑动)、phone_key(action=back/home/recents/text/ui，ui 可 dump 界面节点找坐标)、phone_app(pkg 或 name 打开 APP)。没在设置里勾选的项会直接被拒，不要绕过；先 phone_key action=ui 看清界面再点。" +
                         "10) 命令长度不限：整份代码可以直接 heredoc 一次写完，超过 8000 字符会自动落盘成脚本再执行，不用拆成很多条；" +
                         "8) 下载、安装、解压、编译、跑几分钟的脚本，一律用 termux_bg 丢到后台终端，它会立刻返回任务号；" +
@@ -1259,6 +1279,96 @@ fun AiPanel(
                                 "App 会把这段抽出来单独显示在思考卡片里。",
                             fontSize = 9.sp, color = Color(0xFF78909C)
                         )
+                        Spacer(Modifier.height(10.dp))
+
+                        // ---------------- AI 之眼：VNC 桌面（小小电脑等） ----------------
+                        HorizontalDivider(color = Color(0xFF263238))
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "AI 之眼 · VNC 桌面（小小电脑 / TinyVNC / 远程 Windows）",
+                            fontSize = 12.sp, color = Color(0xFF80CBC4), fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "填小小电脑终端里显示的那个 VNC 端口（一般是 5900，不是 36082）。" +
+                                "连上后 AI 就能截图、点击、打字、发组合键。",
+                            fontSize = 9.sp, color = Color(0xFF78909C)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = vncHostIn,
+                                onValueChange = { vncHostIn = it; prefs.edit().putString("vncHost", it).apply() },
+                                label = { Text("地址", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1.4f),
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            OutlinedTextField(
+                                value = vncPortIn,
+                                onValueChange = {
+                                    vncPortIn = it.filter { c -> c.isDigit() }.take(5)
+                                    vncPortIn.toIntOrNull()?.let { p -> prefs.edit().putInt("vncPort", p).apply() }
+                                },
+                                label = { Text("端口", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.8f),
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = vncPassIn,
+                            onValueChange = { vncPassIn = it.take(8); prefs.edit().putString("vncPass", it.take(8)).apply() },
+                            label = { Text("VNC 密码（没有就留空，最多 8 位）", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Switch(
+                                checked = vncVision,
+                                onCheckedChange = { vncVision = it; prefs.edit().putBoolean("vncVision", it).apply() },
+                                modifier = Modifier.scale(0.8f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("截图发给 AI（需要支持视觉的模型）", fontSize = 11.sp, color = Color(0xFFE0E0E0))
+                                Text(
+                                    "关着的话 AI 只能盲操作键盘命令；开着才真能「看见」界面再点。",
+                                    fontSize = 9.sp, color = Color(0xFF78909C)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row {
+                            AssistChip(
+                                onClick = {
+                                    vncMsg = "正在连…"
+                                    scope.launch {
+                                        val r = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                VncRemote.closeQuiet()
+                                                VncRemote.connect(VncRemote.Cfg(vncHostIn, vncPortIn.toIntOrNull() ?: 5900, vncPassIn))
+                                                val (_, w, h) = VncRemote.shot(VncRemote.cfg(ctx), 640, 60)
+                                                "连通：${VncRemote.desktopName} ${VncRemote.width}x${VncRemote.height}（缩略图 ${w}x$h）"
+                                            }.getOrElse { t -> "连不上：${t.message}" }
+                                        }
+                                        vncMsg = r
+                                    }
+                                },
+                                label = { Text("测试连接", fontSize = 11.sp) }
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            AssistChip(
+                                onClick = { VncRemote.closeQuiet(); vncMsg = "已断开" },
+                                label = { Text("断开", fontSize = 11.sp) }
+                            )
+                        }
+                        if (vncMsg.isNotBlank()) {
+                            Text(vncMsg, fontSize = 10.sp, color = Color(0xFF80CBC4))
+                        }
                         Spacer(Modifier.height(10.dp))
 
                         // 更换 AI：预设

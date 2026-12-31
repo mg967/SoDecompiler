@@ -935,6 +935,108 @@ object AiTools {
         }
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "vnc_shot",
+      "description": "截屏：看那台 VNC 桌面（小小电脑等）当前画面。返回真实分辨率与图片尺寸；设置里开了「截图发给 AI」时，这张图会自动附到下一轮请求里。看完再决定点哪里。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "width": {"type": "integer", "description": "送给模型的图片最大宽度，默认 1100；看不清小字就调大"}
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "vnc_click",
+      "description": "在 VNC 桌面点一下。坐标可以按你看到的那张截图给（自动换算成真实像素），也可以直接给真实像素。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "x": {"type": "integer"},
+          "y": {"type": "integer"},
+          "button": {"type": "integer", "description": "1 左键（默认）2 中键 3 右键"}
+        },
+        "required": ["x", "y"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "vnc_double",
+      "description": "双击（打开文件/程序常用）。",
+      "parameters": {
+        "type": "object",
+        "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+        "required": ["x", "y"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "vnc_type",
+      "description": "向 VNC 桌面当前焦点输入框打字，支持换行。中文可能不被服务端接受，优先英文命令。",
+      "parameters": {
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "vnc_key",
+      "description": "发组合键：ctrl+c、alt+tab、win+r、ctrl+shift+esc、enter、f5 等。",
+      "parameters": {
+        "type": "object",
+        "properties": {"combo": {"type": "string"}},
+        "required": ["combo"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "vnc_drag",
+      "description": "从 (x1,y1) 拖到 (x2,y2)：拖文件、拉滚动条、框选。坐标规则同 vnc_click。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "x1": {"type": "integer"}, "y1": {"type": "integer"},
+          "x2": {"type": "integer"}, "y2": {"type": "integer"}
+        },
+        "required": ["x1", "y1", "x2", "y2"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "vnc_scroll",
+      "description": "在坐标处滚动滚轮，dy 正数向上、负数向下。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "x": {"type": "integer"}, "y": {"type": "integer"}, "dy": {"type": "integer"}
+        },
+        "required": ["x", "y", "dy"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "vnc_status",
+      "description": "查 VNC 桌面连接状态与配置（地址/端口/是否连上/分辨率）。",
+      "parameters": {"type": "object", "properties": {}}
+    }
   }
 ]""".trimIndent()
 
