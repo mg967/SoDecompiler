@@ -49,6 +49,7 @@ import com.sodecompiler.app.ai.AiToolEnv
 import com.sodecompiler.app.ai.AiTools
 import com.sodecompiler.app.ai.VncLog
 import com.sodecompiler.app.ai.VncRemote
+import com.sodecompiler.app.ai.RemoteTools
 import com.sodecompiler.app.ai.Caps
 import com.sodecompiler.app.ai.GuardDialog
 import com.sodecompiler.app.ai.GuardSection
@@ -230,6 +231,10 @@ fun AiPanel(
     var vncMsg by remember { mutableStateOf("") }
     var showVncLog by remember { mutableStateOf(false) }
     var vncLogText by remember { mutableStateOf("") }
+    var shellHostIn by remember { mutableStateOf(prefs.getString("shellHost", "127.0.0.1") ?: "127.0.0.1") }
+    var shellPortIn by remember { mutableStateOf((prefs.getInt("shellPort", 8770)).toString()) }
+    var shellTokenIn by remember { mutableStateOf(prefs.getString("shellToken", "") ?: "") }
+    var shellMsg by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -726,7 +731,7 @@ fun AiPanel(
                             if (extra.isEmpty()) "" else "\n【用户自定义提示词，优先级最高】\n$extra\n"
                         } +
                         "9) 写多行代码/脚本的三条路，按顺序挑：① 能用内置脚本就用——先 asset_list 看有没有现成的，有就 asset_run 直接跑（脚本随 APK 打包，缩进是编译期写好的，一个字节都不会错，翻译 JSON 用 translate_json）；② 自己写新代码，就先把完整代码放进回复正文的 ``` 代码块里（这一段是给人看的，缩进不会被改），然后调用 file_write_reply，App 从回复里原样搬进文件；③ 实在要直接写，用 lines 数组 + 「层级|内容」：每行开头一个数字是缩进级数（0=顶格，1=一级…），例如 [\"0|def main():\",\"1|try:\",\"2|print(1)\",\"1|except Exception:\",\"2|pass\"]。绝对不要靠 content 里的空格缩进——空格在传输中会被压平；回执显示 [1空格] 就是被压平了，立刻换 ② 或 ③；" +
-                        "12) 你能操作一台外部电脑（VNC 桌面，通常是「小小电脑」）：vnc_shot 截图看画面、vnc_click/vnc_double 点、vnc_type 打字、vnc_key 发组合键、vnc_drag 拖、vnc_scroll 滚。规则：每步先 vnc_shot 再动手，别盲点；点输入框之前先点它拿到焦点；坐标可以直接用你在截图里读到的（App 自动换算真实像素）；命令优先——能在 termux_run 里解决的别去点图形界面，只有 GUI 程序、网页、没有 CLI 的东西才用 vnc_*；连续 2 次没进展就停下来告诉用户卡在哪，不要瞎点。" +
+                        "12) 你能操作一台外部电脑（通常是「小小电脑」），分两层：命令层 remote_status 查连通、remote_exec 在目标机内部直接跑 shell 拿退出码/stdout/stderr；视觉层 vnc_shot 截图看画面、vnc_click/vnc_double 点、vnc_type 打字、vnc_key 发组合键、vnc_drag 拖、vnc_scroll 滚。规则：先 remote_status 看命令层在不在，命令能做的绝不用鼠标点；每步先 vnc_shot 再动手，别盲点；点输入框之前先点它拿到焦点；坐标可以直接用你在截图里读到的（App 自动换算真实像素）；只有 GUI 程序、网页、没有 CLI 的东西才用 vnc_*；连续 2 次没进展就停下来告诉用户卡在哪，不要瞎点。" +
                         "11) 开「AI 掌控手机」后你多了四个工具：phone_tap(x,y 像素点按)、phone_swipe(滑动)、phone_key(action=back/home/recents/text/ui，ui 可 dump 界面节点找坐标)、phone_app(pkg 或 name 打开 APP)。没在设置里勾选的项会直接被拒，不要绕过；先 phone_key action=ui 看清界面再点。" +
                         "10) 命令长度不限：整份代码可以直接 heredoc 一次写完，超过 8000 字符会自动落盘成脚本再执行，不用拆成很多条；" +
                         "8) 下载、安装、解压、编译、跑几分钟的脚本，一律用 termux_bg 丢到后台终端，它会立刻返回任务号；" +
@@ -1383,6 +1388,68 @@ fun AiPanel(
                         }
                         if (vncMsg.isNotBlank()) {
                             Text(vncMsg, fontSize = 10.sp, color = Color(0xFF80CBC4))
+                        }
+                        Spacer(Modifier.height(6.dp))
+
+                        // ---------------- 命令层：目标机内 shell（shellsrv） ----------------
+                        Text(
+                            "命令层 · 目标机内直接跑 shell（可选，跑通后 AI 优先用它，不用点界面）",
+                            fontSize = 12.sp, color = Color(0xFF80CBC4), fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "目标机上先起 shellsrv.py（AIBridge 目录），再填这里的 HTTP 地址/端口/口令。" +
+                                "不配也能用，只是 AI 只能靠 VNC 看和点。",
+                            fontSize = 9.sp, color = Color(0xFF78909C)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = shellHostIn,
+                                onValueChange = { shellHostIn = it; prefs.edit().putString("shellHost", it).apply() },
+                                label = { Text("地址", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1.4f),
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            OutlinedTextField(
+                                value = shellPortIn,
+                                onValueChange = {
+                                    shellPortIn = it.filter { c -> c.isDigit() }.take(5)
+                                    shellPortIn.toIntOrNull()?.let { p -> prefs.edit().putInt("shellPort", p).apply() }
+                                },
+                                label = { Text("端口", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.8f),
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = shellTokenIn,
+                            onValueChange = { shellTokenIn = it; prefs.edit().putString("shellToken", it).apply() },
+                            label = { Text("口令（shellsrv 设置的 X-Token，没有就留空）", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        AssistChip(
+                            onClick = {
+                                shellMsg = "正在测…"
+                                scope.launch {
+                                    val r = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            RemoteTools.run("remote_status", JSONObject(), ctx)
+                                        }.getOrElse { t -> "失败：${t.message}" }
+                                    }
+                                    shellMsg = r
+                                }
+                            },
+                            label = { Text("测试命令层", fontSize = 11.sp) }
+                        )
+                        if (shellMsg.isNotBlank()) {
+                            Text(shellMsg, fontSize = 10.sp, color = Color(0xFF80CBC4))
                         }
                         if (showVncLog) {
                             AlertDialog(

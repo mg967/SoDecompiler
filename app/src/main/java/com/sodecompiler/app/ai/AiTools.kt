@@ -1037,6 +1037,26 @@ object AiTools {
       "description": "查 VNC 桌面连接状态与配置（地址/端口/是否连上/分辨率）。",
       "parameters": {"type": "object", "properties": {}}
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "remote_status",
+      "description": "查「小小电脑」命令层（shellsrv HTTP 服务）是否在线、平台/工作目录。命令层通了之后优先用它执行命令，不通再退回 VNC 点界面。",
+      "parameters": {"type": "object", "properties": {}}
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "remote_exec",
+      "description": "在「小小电脑」目标机内部直接执行一条 shell 命令，拿回退出码/stdout/stderr。能用命令完成的事绝不用 vnc_click 点界面；多步操作可以串 && 或分批执行。命令必须自己处理好转义和引号；不要用 heredoc 传多行代码（缩进和换行不可靠），写多行代码请用 file_write 先落成文件再执行。",
+      "parameters": {"type": "object", "properties": {
+        "cmd": {"type": "string", "description": "要执行的命令行。"},
+        "cwd": {"type": "string", "description": "可选：工作目录，留空用服务器默认目录。"},
+        "timeout": {"type": "integer", "description": "可选：超时秒数，默认 30，最大 1800。"}
+      }, "required": ["cmd"]}
+    }
   }
 ]""".trimIndent()
 
