@@ -170,7 +170,7 @@ object AiClient {
             val (th, ans) = splitThink(contentSb.toString())
             val r = if (th.isBlank()) reasonSb.toString()
             else if (reasonSb.isBlank()) th else reasonSb.toString() + "\n\n" + th
-            runCatching { onDelta(r.trim(), ans) }
+            runCatching { onDelta(r, ans) }
         }
 
         try {
@@ -364,7 +364,7 @@ object AiClient {
         val re = Regex("<(?:think|思考)>([\\s\\S]*?)</(?:think|思考)>", RegexOption.IGNORE_CASE)
         re.findAll(content).forEach { m ->
             if (sb.isNotEmpty()) sb.append("\n\n")
-            sb.append(m.groupValues[1].trim())
+            sb.append(m.groupValues[1])
         }
         if (sb.isNotEmpty()) ans = re.replace(content, "").trim()
         return sb.toString() to ans

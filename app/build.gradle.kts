@@ -11,8 +11,8 @@ android {
         applicationId = "com.sodecompiler.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 190
-        versionName = "11.7.7"
+        versionCode = 191
+        versionName = "11.7.8"
     }
 
     defaultConfig {

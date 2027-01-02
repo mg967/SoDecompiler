@@ -560,7 +560,7 @@ fun AiPanel(
                         if (newRequest.getAndSet(false)) thinkIdx = -1
                         val r = liveThink.get()
                         val c = liveAnswer.get()
-                        val t = if (r.isNotBlank()) r.trim() else c.trim()
+                        val t = if (r.isNotBlank()) r else c
                         if (t.isNotBlank()) {
                             val valid = thinkIdx >= roundStart && thinkIdx < lines.size &&
                                 lines[thinkIdx].role == "thinking"
@@ -919,7 +919,7 @@ fun AiPanel(
                                             modifier = Modifier.fillMaxWidth(if (isUser) 0.85f else 1f)
                                         ) {
                                             Text(
-                                                l.text,
+                                                keepIndent(l.text),
                                                 Modifier.padding(9.dp),
                                                 fontSize = 12.sp,
                                                 color = Color(0xFFE0E0E0)
@@ -1951,6 +1951,27 @@ private fun AiHelpDialog(onDismiss: () -> Unit) {
     }
 }
 
+/**
+ * 保留行首缩进：把每行开头的空格/制表符换成不换行空格（NBSP），
+ * 这样无论渲染层是否规整行首空白，缩进都不会被吞掉。内部与尾部空格不动。
+ */
+private fun keepIndent(s: String): String {
+    if (s.isEmpty()) return s
+    val out = StringBuilder()
+    s.lines().forEach { line ->
+        var i = 0
+        while (i < line.length && (line[i] == ' ' || line[i] == '\t')) i++
+        val lead = line.substring(0, i)
+        if (lead.isNotEmpty()) {
+            lead.forEach { ch ->
+                out.append(if (ch == '\t') "\u00A0\u00A0\u00A0\u00A0" else "\u00A0")
+            }
+        }
+        out.append(line.substring(i)).append('\n')
+    }
+    return out.toString().trimEnd('\n')
+}
+
 @Composable
 private fun FlowBox(text: String, color: Color) {
     Box(
@@ -2117,7 +2138,7 @@ private fun ThinkingCard(text: String, live: Boolean) {
             if (open && text.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text,
+                    keepIndent(text),
                     fontSize = 10.5.sp,
                     color = Color(0xFF8FA8B8),
                     lineHeight = 15.sp,
