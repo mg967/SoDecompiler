@@ -30,6 +30,12 @@ object VncTools {
                     VncRemote.doubleClick(x, y)
                     "已双击 ($x,$y)"
                 }
+                "vnc_move" -> {
+                    val (x, y) = VncRemote.mapXY(a.optInt("x", 0), a.optInt("y", 0))
+                    VncRemote.connect(cfg)
+                    VncRemote.pointer(0, x, y)
+                    "鼠标已移动到 ($x,$y)（未点击）"
+                }
                 "vnc_type" -> {
                     val t = a.optString("text")
                     if (t.isEmpty()) "缺少 text" else {

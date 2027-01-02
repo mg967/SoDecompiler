@@ -36,7 +36,7 @@ object RemoteTools {
                 else -> "未知工具：$name"
             }
         } catch (t: Throwable) {
-            "命令层失败：${t.message ?: t.javaClass.simpleName}"
+            "命令层失败（$base）：${t.message ?: t.javaClass.simpleName}"
         }
     }
 
@@ -70,7 +70,7 @@ object RemoteTools {
 
     private fun ping(base: String, c: Cfg): String {
         val j = req(base, "/ping", null, c, 6000)
-        if (!j.optBoolean("ok", false)) return "命令层不可用：" + j.optString("error", "无响应")
+        if (!j.optBoolean("ok", false)) return "命令层不可用（$base）：" + j.optString("error", "无响应")
         return "命令层在线：平台=${j.optString("platform")}，工作目录=${j.optString("cwd")}，Python=${j.optString("py")}，目标 $base"
     }
 

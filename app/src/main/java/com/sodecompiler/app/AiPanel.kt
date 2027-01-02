@@ -78,6 +78,36 @@ import org.json.JSONObject
 /** 模型最近一条回复的正文：file_write_reply 从这里原样搬代码块 */
 private var lastReplyHolder: String = ""
 
+/** 小小电脑固定版本预设（VNC 默认配置）。自定义模式下忽略这些默认值。 */
+private const val SMALL_PC_NAME = "小小电脑"
+private const val SMALL_PC_VER = "1.0.16"
+private const val SMALL_PC_HOST = "127.0.0.1"
+private const val SMALL_PC_PORT = 5904
+private const val SMALL_PC_PASS = "12345678"
+/** 下载链接占位：拿到固定版本 APK 的下载地址后填这里，留空时按钮提示待补 */
+private const val SMALL_PC_URL = ""
+
+/** 后台检测本机是否装了小小电脑、版本是否为固定版本。返回空串=通过，否则为弹窗提示。 */
+private fun detectSmallPc(ctx: Context): String {
+    return try {
+        val pm = ctx.packageManager
+        var hit: android.content.pm.ApplicationInfo? = null
+        var ver: String? = null
+        for (a in pm.getInstalledApplications(0)) {
+            if (pm.getApplicationLabel(a).toString() == SMALL_PC_NAME) {
+                hit = a
+                ver = try { pm.getPackageInfo(a.packageName, 0).versionName } catch (_: Throwable) { null }
+                break
+            }
+        }
+        when {
+            hit == null -> "未检测到「$SMALL_PC_NAME」。请先安装固定版本 $SMALL_PC_VER，或切到「自定义（高级）」连接你自己的 VNC。"
+            ver != SMALL_PC_VER -> "检测到「$SMALL_PC_NAME」版本 $ver，推荐固定版本 $SMALL_PC_VER，版本不符可能连不上。"
+            else -> ""
+        }
+    } catch (t: Throwable) { "检测失败：${t.message}" }
+}
+
 private data class AiChatLine(
     val role: String,
     val text: String,
@@ -224,11 +254,13 @@ fun AiPanel(
     var showSettings by remember { mutableStateOf(false) }
     var showGuard by remember { mutableStateOf(false) }
     var customPromptIn by remember { mutableStateOf(prefs.getString("customPrompt", "").orEmpty()) }
-    var vncHostIn by remember { mutableStateOf(prefs.getString("vncHost", "127.0.0.1") ?: "127.0.0.1") }
-    var vncPortIn by remember { mutableStateOf((prefs.getInt("vncPort", 5900)).toString()) }
-    var vncPassIn by remember { mutableStateOf(prefs.getString("vncPass", "") ?: "") }
+    var vncHostIn by remember { mutableStateOf(prefs.getString("vncHost", SMALL_PC_HOST) ?: SMALL_PC_HOST) }
+    var vncPortIn by remember { mutableStateOf((prefs.getInt("vncPort", SMALL_PC_PORT)).toString()) }
+    var vncPassIn by remember { mutableStateOf(prefs.getString("vncPass", SMALL_PC_PASS) ?: SMALL_PC_PASS) }
+    var vncCustom by remember { mutableStateOf(prefs.getBoolean("vncCustom", false)) }
     var vncVision by remember { mutableStateOf(prefs.getBoolean("vncVision", false)) }
     var vncMsg by remember { mutableStateOf("") }
+    var vncWarn by remember { mutableStateOf<String?>(null) }
     var showVncLog by remember { mutableStateOf(false) }
     var vncLogText by remember { mutableStateOf("") }
     var shellHostIn by remember { mutableStateOf(prefs.getString("shellHost", "127.0.0.1") ?: "127.0.0.1") }
@@ -598,6 +630,10 @@ fun AiPanel(
                 val callKey = if (useProxy) token else apiKey
                 val callBase = if (useProxy) proxyBase else baseUrl
 
+                // 当前实际生效的外部电脑配置：给模型报地址/端口时以这里为准，不许自己编默认值
+                val vncCfgDesc = "${prefs.getString("vncHost", SMALL_PC_HOST) ?: SMALL_PC_HOST}:${prefs.getInt("vncPort", SMALL_PC_PORT)}"
+                val shellCfgDesc = "${prefs.getString("shellHost", "127.0.0.1") ?: "127.0.0.1"}:${prefs.getInt("shellPort", 8770)}"
+
                 val msgs = ArrayList<AiMessage>()
                 msgs.add(
                     AiMessage(
@@ -731,8 +767,12 @@ fun AiPanel(
                             if (extra.isEmpty()) "" else "\n【用户自定义提示词，优先级最高】\n$extra\n"
                         } +
                         "9) 写多行代码/脚本的三条路，按顺序挑：① 能用内置脚本就用——先 asset_list 看有没有现成的，有就 asset_run 直接跑（脚本随 APK 打包，缩进是编译期写好的，一个字节都不会错，翻译 JSON 用 translate_json）；② 自己写新代码，就先把完整代码放进回复正文的 ``` 代码块里（这一段是给人看的，缩进不会被改），然后调用 file_write_reply，App 从回复里原样搬进文件；③ 实在要直接写，用 lines 数组 + 「层级|内容」：每行开头一个数字是缩进级数（0=顶格，1=一级…），例如 [\"0|def main():\",\"1|try:\",\"2|print(1)\",\"1|except Exception:\",\"2|pass\"]。绝对不要靠 content 里的空格缩进——空格在传输中会被压平；回执显示 [1空格] 就是被压平了，立刻换 ② 或 ③；" +
-                        "12) 你能操作一台外部电脑（通常是「小小电脑」），分两层：命令层 remote_status 查连通、remote_exec 在目标机内部直接跑 shell 拿退出码/stdout/stderr；视觉层 vnc_shot 截图看画面、vnc_click/vnc_double 点、vnc_type 打字、vnc_key 发组合键、vnc_drag 拖、vnc_scroll 滚。规则：先 remote_status 看命令层在不在，命令能做的绝不用鼠标点；每步先 vnc_shot 再动手，别盲点；点输入框之前先点它拿到焦点；坐标可以直接用你在截图里读到的（App 自动换算真实像素）；只有 GUI 程序、网页、没有 CLI 的东西才用 vnc_*；连续 2 次没进展就停下来告诉用户卡在哪，不要瞎点。" +
-                        "11) 开「AI 掌控手机」后你多了四个工具：phone_tap(x,y 像素点按)、phone_swipe(滑动)、phone_key(action=back/home/recents/text/ui，ui 可 dump 界面节点找坐标)、phone_app(pkg 或 name 打开 APP)。没在设置里勾选的项会直接被拒，不要绕过；先 phone_key action=ui 看清界面再点。" +
+                        "12) 你在操作一台外部电脑（通常是「小小电脑」，Debian 桌面），当前实际配置：VNC $vncCfgDesc；命令层 $shellCfgDesc。你在回复里报地址/端口时必须以这里为准，不要自己编默认端口。两条通道互不相干，别混为一谈：" +
+                            "① 命令层 remote_status / remote_exec：经目标机上的 shellsrv HTTP 服务跑 shell，能直接拿回退出码/stdout/stderr。remote_status 连不上只代表 shellsrv 没在跑，不代表这台电脑不能敲命令，也不代表你之前敲的命令失败了。" +
+                            "② 视觉层 vnc_shot / vnc_click / vnc_double / vnc_type / vnc_key / vnc_drag / vnc_scroll：看桌面、点鼠标、往桌面终端敲键盘。通过视觉层敲进桌面终端的命令一定会在那台电脑里执行；它的输出不会自动回传给你，必须再 vnc_shot 看终端画面核对结果。没看到输出、没有回传，都不能据此判定命令没执行或失败——先截图确认。" +
+                            "判断命令成败，只以命令层返回的退出码/stdout，或截图里终端实际显示为准；不要凭「没收到输出」猜。所有工具都没有调用次数上限，需要截图、按键就反复调，不要自己给自己设次数限制。" +
+                            "操作原则：小小电脑是独立于手机的另一套环境，定位它的窗口/按钮只能 vnc_shot 看坐标再 vnc_move/vnc_click 固定坐标点，不要找本机界面节点；启动程序/服务优先在终端敲命令（vnc_type 输命令 + vnc_key enter），命令不行再点 GUI；能在终端敲命令的别去点 GUI；动手前先 vnc_shot 看画面；点输入框前先点它拿焦点；坐标按截图读数，App 自动换算真实像素；只有 GUI 程序、网页、没有 CLI 的东西才点鼠标；连续两次没进展就停下说明卡点，不要瞎点。" +
+                        "11) phone_tap / phone_swipe / phone_key / phone_app 这四个工具只操作本机手机（本机屏幕、本机应用），依赖本机无障碍；对小小电脑那台独立远程桌面完全无效。操作小小电脑一律用 vnc_*，不要用 phone_key action=ui 去 dump 或定位远程桌面节点——那边没有本机界面节点。没在设置里勾选的项会直接被拒，不要绕过。" +
                         "10) 命令长度不限：整份代码可以直接 heredoc 一次写完，超过 8000 字符会自动落盘成脚本再执行，不用拆成很多条；" +
                         "8) 下载、安装、解压、编译、跑几分钟的脚本，一律用 termux_bg 丢到后台终端，它会立刻返回任务号；" +
                         "启动后马上用 termux_run 在主终端做别的事，别用 sleep 等它；进度和日志用 termux_bg_status 查，报给用户时给任务号和他的任务名。" + toolRecap,
@@ -1297,42 +1337,79 @@ fun AiPanel(
                             fontSize = 12.sp, color = Color(0xFF80CBC4), fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "填小小电脑终端里显示的那个 VNC 端口（一般是 5900，不是 36082）。" +
-                                "连上后 AI 就能截图、点击、打字、发组合键。",
+                            "如果你自己做了一套 VNC 系统，请忽略下面的小小电脑默认配置，直接切到「自定义（高级）」。",
                             fontSize = 9.sp, color = Color(0xFF78909C)
                         )
                         Spacer(Modifier.height(6.dp))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = vncHostIn,
-                                onValueChange = { vncHostIn = it; prefs.edit().putString("vncHost", it).apply() },
-                                label = { Text("地址", fontSize = 10.sp) },
-                                singleLine = true,
-                                modifier = Modifier.weight(1.4f),
-                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                        // 模式切换：小小电脑预设（默认） / 自定义（高级）
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AssistChip(
+                                onClick = { vncCustom = false; prefs.edit().putBoolean("vncCustom", false).apply() },
+                                label = { Text("小小电脑（默认）", fontSize = 11.sp) },
+                                modifier = Modifier.alpha(if (vncCustom) 0.5f else 1f)
                             )
                             Spacer(Modifier.width(6.dp))
-                            OutlinedTextField(
-                                value = vncPortIn,
-                                onValueChange = {
-                                    vncPortIn = it.filter { c -> c.isDigit() }.take(5)
-                                    vncPortIn.toIntOrNull()?.let { p -> prefs.edit().putInt("vncPort", p).apply() }
-                                },
-                                label = { Text("端口", fontSize = 10.sp) },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.8f),
-                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                            AssistChip(
+                                onClick = { vncCustom = true; prefs.edit().putBoolean("vncCustom", true).apply() },
+                                label = { Text("自定义（高级）", fontSize = 11.sp) },
+                                modifier = Modifier.alpha(if (vncCustom) 1f else 0.5f)
                             )
                         }
                         Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = vncPassIn,
-                            onValueChange = { vncPassIn = it.take(8); prefs.edit().putString("vncPass", it.take(8)).apply() },
-                            label = { Text("VNC 密码（没有就留空，最多 8 位）", fontSize = 10.sp) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
-                        )
+                        if (!vncCustom) {
+                            // 小小电脑预设：只读默认值 + 固定版本下载
+                            Column {
+                                Text(
+                                    "默认连接：$SMALL_PC_HOST · 端口 $SMALL_PC_PORT · 密码 $SMALL_PC_PASS",
+                                    fontSize = 11.sp, color = Color(0xFFE0E0E0)
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                AssistChip(
+                                    onClick = {
+                                        if (SMALL_PC_URL.isBlank()) {
+                                            vncMsg = "下载链接待补：固定版本 $SMALL_PC_VER"
+                                        } else {
+                                            runCatching {
+                                                ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(SMALL_PC_URL)))
+                                            }
+                                        }
+                                    },
+                                    label = { Text("下载小小电脑（固定版本 $SMALL_PC_VER）", fontSize = 11.sp) }
+                                )
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = vncHostIn,
+                                    onValueChange = { vncHostIn = it; prefs.edit().putString("vncHost", it).apply() },
+                                    label = { Text("地址", fontSize = 10.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1.4f),
+                                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                OutlinedTextField(
+                                    value = vncPortIn,
+                                    onValueChange = {
+                                        vncPortIn = it.filter { c -> c.isDigit() }.take(5)
+                                        vncPortIn.toIntOrNull()?.let { p -> prefs.edit().putInt("vncPort", p).apply() }
+                                    },
+                                    label = { Text("端口", fontSize = 10.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(0.8f),
+                                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = vncPassIn,
+                                onValueChange = { vncPassIn = it.take(8); prefs.edit().putString("vncPass", it.take(8)).apply() },
+                                label = { Text("VNC 密码（没有就留空，最多 8 位）", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Switch(
@@ -1353,21 +1430,31 @@ fun AiPanel(
                         Row {
                             AssistChip(
                                 onClick = {
-                                    vncMsg = "正在连…"
+                                    vncMsg = if (vncCustom) "正在连…" else "正在检测…"
                                     scope.launch {
                                         val r = withContext(Dispatchers.IO) {
+                                            // 预设模式先在后台检测本机是否装了小小电脑、版本是否正确
+                                            if (!vncCustom) {
+                                                val warn = detectSmallPc(ctx)
+                                                if (warn.isNotEmpty()) return@withContext "WARN::$warn"
+                                            }
+                                            val cfg = if (vncCustom)
+                                                VncRemote.Cfg(vncHostIn, vncPortIn.toIntOrNull() ?: SMALL_PC_PORT, vncPassIn)
+                                            else
+                                                VncRemote.Cfg(SMALL_PC_HOST, SMALL_PC_PORT, SMALL_PC_PASS)
                                             runCatching {
-                                                VncLog.add("测试连接 ${vncHostIn}:${vncPortIn}")
+                                                VncLog.add("测试连接 ${cfg.host}:${cfg.port}")
                                                 VncRemote.closeQuiet()
-                                                VncRemote.connect(VncRemote.Cfg(vncHostIn, vncPortIn.toIntOrNull() ?: 5900, vncPassIn))
-                                                val (_, w, h) = VncRemote.shot(VncRemote.cfg(ctx), 640, 60)
+                                                VncRemote.connect(cfg)
+                                                val (_, w, h) = VncRemote.shot(cfg, 640, 60)
                                                 "连通：${VncRemote.desktopName} ${VncRemote.width}x${VncRemote.height}（缩略图 ${w}x$h）"
                                             }.getOrElse { t ->
                                                 VncLog.add("测试连接失败", t)
                                                 "连不上：${t.message}（点「详细日志」复制给我）"
                                             }
                                         }
-                                        vncMsg = r
+                                        if (r.startsWith("WARN::")) { vncWarn = r.removePrefix("WARN::"); vncMsg = "" }
+                                        else vncMsg = r
                                     }
                                 },
                                 label = { Text("测试连接", fontSize = 11.sp) }
@@ -1388,6 +1475,16 @@ fun AiPanel(
                         }
                         if (vncMsg.isNotBlank()) {
                             Text(vncMsg, fontSize = 10.sp, color = Color(0xFF80CBC4))
+                        }
+                        if (vncWarn != null) {
+                            AlertDialog(
+                                onDismissRequest = { vncWarn = null },
+                                title = { Text("检测提示", fontSize = 15.sp, color = Color(0xFFFFD54F)) },
+                                text = { Text(vncWarn!!, fontSize = 12.sp, color = Color(0xFFE0E0E0)) },
+                                confirmButton = {
+                                    TextButton(onClick = { vncWarn = null }) { Text("知道了") }
+                                }
+                            )
                         }
                         Spacer(Modifier.height(6.dp))
 

@@ -122,8 +122,8 @@ object VncRemote {
         val p = ctx.getSharedPreferences("ai_cfg", Context.MODE_PRIVATE)
         return Cfg(
             p.getString("vncHost", "127.0.0.1") ?: "127.0.0.1",
-            p.getInt("vncPort", 5900),
-            p.getString("vncPass", "") ?: ""
+            p.getInt("vncPort", 5904),
+            p.getString("vncPass", "12345678") ?: "12345678"
         )
     }
 

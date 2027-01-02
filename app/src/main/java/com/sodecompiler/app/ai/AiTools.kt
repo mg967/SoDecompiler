@@ -842,7 +842,7 @@ object AiTools {
     "type": "function",
     "function": {
       "name": "phone_tap",
-      "description": "在手机上点一下坐标（需要用户授权「模拟点击」）。坐标是屏幕像素。",
+      "description": "仅在本机手机上点一下坐标（需要用户授权「模拟点击」）。坐标是屏幕像素；对小小电脑远程桌面无效，那边用 vnc_click。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -864,7 +864,7 @@ object AiTools {
     "type": "function",
     "function": {
       "name": "phone_swipe",
-      "description": "在手机上滑动（需要授权「操作手机」）。",
+      "description": "仅在本机手机上滑动（需要授权「操作手机」）；对小小电脑远程桌面无效，那边用 vnc_drag。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -898,7 +898,7 @@ object AiTools {
     "type": "function",
     "function": {
       "name": "phone_key",
-      "description": "按键/输入：action=back/home/recents/text/ui（ui 用来 dump 当前界面节点找坐标）。",
+      "description": "仅在本机手机上按键/输入：action=back/home/recents/text/ui（ui 用来 dump 本机界面节点）。不能用来定位小小电脑远程桌面，那边用 vnc_shot + vnc_click。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -922,7 +922,7 @@ object AiTools {
     "type": "function",
     "function": {
       "name": "phone_app",
-      "description": "打开一个 APP（需要授权「允许打开 APP」）。pkg 精确或 name 模糊。",
+      "description": "仅在本机手机上打开一个 APP（需要授权「允许打开 APP」）。pkg 精确或 name 模糊；不能用来启动小小电脑里的程序。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -980,8 +980,20 @@ object AiTools {
   {
     "type": "function",
     "function": {
+      "name": "vnc_move",
+      "description": "把鼠标移动到固定坐标，只移动不点击。先定位/悬停，再决定点不点；坐标按截图读数，自动换算真实像素。",
+      "parameters": {
+        "type": "object",
+        "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+        "required": ["x", "y"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "vnc_type",
-      "description": "向 VNC 桌面当前焦点输入框打字，支持换行。中文可能不被服务端接受，优先英文命令。",
+      "description": "向 VNC 桌面当前焦点输入框打字，支持换行。中文可能不被服务端接受，优先英文命令。焦点在终端时，敲入的命令会在桌面系统执行；输出不会自动回传，要靠 vnc_shot 看终端画面核对，没回传不等于命令失败。",
       "parameters": {
         "type": "object",
         "properties": {"text": {"type": "string"}},
@@ -993,7 +1005,7 @@ object AiTools {
     "type": "function",
     "function": {
       "name": "vnc_key",
-      "description": "发组合键：ctrl+c、alt+tab、win+r、ctrl+shift+esc、enter、f5 等。",
+      "description": "发组合键：ctrl+c、alt+tab、win+r、ctrl+shift+esc、enter、f5 等。在终端里发回车/快捷键触发的操作会在桌面系统执行，结果靠 vnc_shot 核对。",
       "parameters": {
         "type": "object",
         "properties": {"combo": {"type": "string"}},
@@ -1042,7 +1054,7 @@ object AiTools {
     "type": "function",
     "function": {
       "name": "remote_status",
-      "description": "查「小小电脑」命令层（shellsrv HTTP 服务）是否在线、平台/工作目录。命令层通了之后优先用它执行命令，不通再退回 VNC 点界面。",
+      "description": "查命令层（shellsrv HTTP 服务）是否在线、平台/工作目录。连不上只代表 shellsrv 没在跑，不等于这台电脑不能敲命令；此时退回 VNC 终端敲命令，输出用 vnc_shot 看终端画面核对。",
       "parameters": {"type": "object", "properties": {}}
     }
   },

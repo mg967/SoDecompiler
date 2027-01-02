@@ -94,7 +94,7 @@ object AiToolsExt {
             "file_copy" -> fileCopy(ctx, a)
             "asset_run" -> assetRun(ctx, a, shell)
             "phone_tap", "phone_swipe", "phone_key", "phone_app" -> PhoneTools.run(name, a, ctx)
-            "vnc_status", "vnc_shot", "vnc_click", "vnc_double", "vnc_type",
+            "vnc_status", "vnc_shot", "vnc_click", "vnc_double", "vnc_move", "vnc_type",
             "vnc_key", "vnc_drag", "vnc_scroll" -> VncTools.run(name, a, ctx)
             "remote_status", "remote_exec" -> RemoteTools.run(name, a, ctx)
             "asset_list" -> assetList(ctx)
