@@ -193,9 +193,9 @@ object VncRemote {
             msg[4] = 32                   // bpp
             msg[5] = 24                   // depth
             msg[7] = 1                    // truecolor
-            msg[8] = -1; msg[9] = -1      // rmax 255
-            msg[10] = -1; msg[11] = -1    // gmax
-            msg[12] = -1; msg[13] = -1    // bmax
+            msg[8] = 0; msg[9] = -1       // rmax 255（16 位大端：高字节 0、低字节 255）
+            msg[10] = 0; msg[11] = -1     // gmax
+            msg[12] = 0; msg[13] = -1     // bmax
             msg[14] = 16                  // rshift
             msg[15] = 8                   // gshift
             msg[16] = 0                   // bshift
@@ -203,7 +203,7 @@ object VncRemote {
             // SetEncodings: Raw + DesktopSize 伪编码
             o.write(byteArrayOf(2, 0, 0, 2,
                 0, 0, 0, 0,
-                0xFF.toByte(), 0xFF.toByte(), 0xF1.toByte(), 0x11.toByte()))  // -223 伪编码
+                0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x21.toByte()))  // -223 = 0xFFFFFF21 伪编码 DesktopSize
             o.flush()
 
             sock = s; din = d; out = o
@@ -232,9 +232,11 @@ object VncRemote {
             putU16(req, 2, 0); putU16(req, 4, 0)
             putU16(req, 6, width); putU16(req, 8, height)
             o.write(req); o.flush()
+            VncLog.add("已发全帧请求 ${width}x$height，等待服务端消息")
 
             val t = d.readUnsignedByte()
-            if (t != 0) throw IllegalStateException("意外的 VNC 消息 $t")
+            VncLog.add("服务端消息类型=$t")
+            if (t != 0) throw IllegalStateException("意外的 VNC 消息 $t（Bell/ServerCutText 暂未处理）")
             d.readUnsignedByte()
             val rects = d.readUnsignedShort()
             val w = width; val h = height
